@@ -8,8 +8,11 @@
   const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const ROUNDS = 10;
   const Q_TIME = 20000;
-  const REVEAL_MS = 6000;
   const INTRO_MS = 2400;
+  /* po vyhodnocení: chvilka na pochopení, přečtení odpovědi, pak odpočet */
+  const SAY_DELAY = 900;
+  const GAPS = [3, 5, 8, 12];
+  const RESUME_MS = 3000;
   const MAX_PLAYERS = 8;
   const SHAPES = ['▲', '◆', '●', '■'];
   const PEER_OPTS = { debug: 1 };
@@ -144,7 +147,23 @@
     reader: '',
     readPid: '',
     readSeq: 0,
-    lastSec: -1
+    phoneReading: false,
+    lastSec: -1,
+    /* průběh kola, ať jde kdykoli pozastavit a zase navázat */
+    phaseEnd: 0,      /* kdy skončí předěl / odpočet (performance.now) */
+    sub: '',          /* ve vyhodnocení: 'say' = čte se odpověď, 'count' = odpočet */
+    countTotal: 0,
+    countSec: -1,
+    readText: '',
+    gap: GAPS.indexOf(Number(store('gap'))) >= 0 ? Number(store('gap')) : 5,
+    paused: false,
+    resuming: false,
+    resumeEnd: 0,
+    resumeTimer: 0,
+    resumeRaf: 0,
+    left: 0,
+    pausedBy: '',
+    toggledAt: 0
   };
 
   /* ---------------------------------------- předčítání otázky na televizi */
@@ -178,9 +197,9 @@
   }
 
   function voiceStatus() {
-    if (!SPEECH.on) return 'Čtení otázek je vypnuté.';
+    if (!SPEECH.on) return 'Předčítání otázek a odpovědí je vypnuté.';
     const r = readerPlayer();
-    if (r) return 'Otázky předčítá telefon hráče ' + r.name + '.';
+    if (r) return 'Otázky a odpovědi předčítá telefon hráče ' + r.name + '.';
     if (!speechAvailable()) return 'Tenhle prohlížeč neumí číst nahlas.';
     if (SPEECH.broken) return 'Hlas se nerozjel — otázky se číst nebudou.';
     if (SPEECH.voice) return 'Čte hlasem ' + SPEECH.voice.name + ' (' + SPEECH.voice.lang + ').';
@@ -190,10 +209,17 @@
   }
 
   function stopSpeech() {
+    const phone = H.phoneReading;
     clearTimeout(H.readTimer);
     H.readTimer = 0;
     if (H.speakCancel) { H.speakCancel(); H.speakCancel = null; }
     try { if (speechAvailable()) speechSynthesis.cancel(); } catch (e) {}
+    /* čte-li zrovna telefon, musí zmlknout i on (pauza, přeskočení) */
+    if (phone) {
+      H.phoneReading = false;
+      const p = H.players.get(H.readPid);
+      if (p) send(p, { t: 'hush' });
+    }
   }
 
   /* Přečte text a zavolá done(). Když hlas chybí nebo se zasekne, pokračuje
@@ -311,7 +337,7 @@
 
     box.hidden = false;
     box.textContent = r
-      ? '📢 Otázky čte telefon hráče ' + r.name + ' — polož ho na stůl a přidej hlasitost.'
+      ? '📢 Otázky i odpovědi čte telefon hráče ' + r.name + ' — polož ho na stůl a přidej hlasitost.'
       : 'Otázky zatím nemá kdo číst nahlas.';
   }
 
@@ -328,12 +354,14 @@
       finished = true;
       clearTimeout(H.readTimer);
       H.speakCancel = null;
+      H.phoneReading = false;
       if (!silent) done();
     };
     H.speakCancel = () => finish(true);
     H.readDone = (gotId) => { if (gotId === id) finish(false); };
 
     H.readPid = r.pid;
+    H.phoneReading = true;
     send(r, { t: 'speak', text: text, id: id });
     /* kdyby telefon usnul nebo se odmlčel, kolo se rozjede podle odhadu */
     H.readTimer = setTimeout(() => finish(false),
@@ -512,6 +540,8 @@
     else if (m.t === 'spoke') hostSpoke(p, m.id);
     else if (m.t === 'caps') { p.tts = !!m.tts; pickReader(); renderVoiceBtn(); }
     else if (m.t === 'claim') hostClaim(p);
+    else if (m.t === 'pause') pauseGame(p.name);
+    else if (m.t === 'resume') resumeGame();
     else if (m.t === 'start' && H.state === 'lobby') beginGame();
     else if (m.t === 'again' && H.state === 'end') backToLobby();
   }
@@ -575,20 +605,28 @@
       const q = H.deck[H.qi];
       send(p, {
         t: 'question', n: H.qi + 1, total: H.deck.length, cat: q.c, q: q.q, a: q.a,
-        ms: Math.max(0, H.deadline - performance.now()), last: isLastRound()
+        ms: H.paused ? H.left : Math.max(0, H.deadline - performance.now()), last: isLastRound()
       });
       if (p.ans !== null) send(p, { t: 'locked', i: p.ans });
     } else if (H.state === 'reveal') {
       const q = H.deck[H.qi];
       const board = ranking();
       send(p, {
-        t: 'reveal', k: q.k, mine: p.ans, gain: p.gain, bonus: p.bonus, streak: p.streak,
+        t: 'reveal', k: q.k, ans: q.a[q.k], mine: p.ans, gain: p.gain, bonus: p.bonus, streak: p.streak,
         score: p.score, mult: isLastRound() ? 2 : 1,
         rank: rankOf(board, p.pid), of: board.length, moved: 0, fastest: false
       });
+      if (H.sub === 'count' && !H.paused) {
+        send(p, { t: 'count', ms: Math.max(0, H.phaseEnd - performance.now()), total: H.countTotal, last: isLastRound() });
+      }
     } else if (H.state === 'end') {
       const board = ranking();
       send(p, { t: 'gameover', rank: rankOf(board, p.pid), of: board.length, score: p.score, board: boardLite(board) });
+    }
+    /* kdo se připojí během pauzy, musí ji vidět taky */
+    if (H.paused) {
+      send(p, { t: 'pause', by: H.pausedBy, where: pauseWhere() });
+      if (H.resuming) send(p, { t: 'resuming', ms: Math.max(0, H.resumeEnd - performance.now()) });
     }
   }
 
@@ -612,6 +650,7 @@
   }
 
   function beginGame() {
+    resetPause();
     H.deck = shuffle(QUESTIONS.slice()).slice(0, ROUNDS);
     H.qi = -1;
     H.players.forEach((p) => { p.score = 0; p.gain = 0; p.ans = null; p.streak = 0; p.best = 0; });
@@ -621,6 +660,7 @@
   function backToLobby() {
     clearTimers();
     H.state = 'lobby';
+    resetPause();
     H.qi = -1;
     H.players.forEach((p) => { p.score = 0; p.gain = 0; p.ans = null; p.streak = 0; p.best = 0; });
     renderPlayers();
@@ -637,7 +677,9 @@
 
     const q = H.deck[H.qi];
     H.state = 'intro';
+    H.sub = '';
     H.lastSec = -1;
+    renderPause();
     H.players.forEach((p) => { p.ans = null; p.at = 0; p.gain = 0; });
 
     broadcast({ t: 'intro', n: H.qi + 1, total: H.deck.length, cat: q.c, last: isLastRound() });
@@ -646,11 +688,16 @@
     beep(500, 0.09, 0.045);
     setTimeout(() => beep(750, 0.13, 0.045), 130);
 
-    H.timer = setTimeout(beginReading, INTRO_MS);
+    runIntro(INTRO_MS);
+  }
+
+  function runIntro(ms) {
+    H.phaseEnd = performance.now() + ms;
+    H.timer = setTimeout(beginReading, ms);
   }
 
   function beginReading() {
-    if (H.state !== 'intro') return;
+    if (H.state !== 'intro' || H.paused) return;
     clearTimers();
     H.state = 'reading';
 
@@ -659,14 +706,15 @@
     renderQuestion(q);
     show('scr-q');
 
-    readAloud((isLastRound() ? 'Poslední otázka, za dvojnásobek bodů. ' : '') + q.c + '. ' + q.q, startAnswering);
+    H.readText = (isLastRound() ? 'Poslední otázka, za dvojnásobek bodů. ' : '') + q.c + '. ' + q.q;
+    readAloud(H.readText, startAnswering);
   }
 
   function startAnswering() {
-    if (H.state !== 'reading') return;
+    if (H.state !== 'reading' || H.paused) return;
     stopSpeech();
     H.state = 'question';
-    H.deadline = performance.now() + Q_TIME;
+    runQuestion(Q_TIME);
 
     const q = H.deck[H.qi];
     $('q-reading').hidden = true;
@@ -680,13 +728,18 @@
     });
     beep(520, 0.07, 0.04);
     setTimeout(() => beep(780, 0.09, 0.04), 70);
+  }
 
-    H.timer = setTimeout(finishQuestion, Q_TIME + 60);
+  /* spustí (nebo po pauze znovu rozjede) čas na odpověď */
+  function runQuestion(ms) {
+    H.deadline = performance.now() + ms;
+    H.lastSec = -1;
+    H.timer = setTimeout(finishQuestion, ms + 60);
     tick();
   }
 
   function tick() {
-    if (H.state !== 'question') return;
+    if (H.state !== 'question' || H.paused) return;
     const left = Math.max(0, H.deadline - performance.now());
     $('q-bar').style.transform = 'scaleX(' + (left / Q_TIME) + ')';
 
@@ -704,7 +757,7 @@
   }
 
   function hostAnswer(p, i) {
-    if (H.state !== 'question' || p.ans !== null) return;
+    if (H.state !== 'question' || H.paused || p.ans !== null) return;
     if (typeof i !== 'number' || i < 0 || i > 3) return;
     p.ans = i;
     p.at = Math.min(Q_TIME, Math.max(0, Q_TIME - (H.deadline - performance.now())));
@@ -757,7 +810,7 @@
     });
 
     H.players.forEach((p) => send(p, {
-      t: 'reveal', k: q.k, mine: p.ans, gain: p.gain, bonus: p.bonus, streak: p.streak,
+      t: 'reveal', k: q.k, ans: q.a[q.k], mine: p.ans, gain: p.gain, bonus: p.bonus, streak: p.streak,
       broke: p.broke, score: p.score, mult: mult, rank: rankOf(board, p.pid), of: board.length,
       moved: rankOf(before, p.pid) - rankOf(board, p.pid),
       fastest: !!(fastest && fastest.pid === p.pid)
@@ -768,12 +821,245 @@
     beep(660, 0.12, 0.05);
     setTimeout(() => beep(990, 0.18, 0.05), 120);
 
-    H.timer = setTimeout(nextQuestion, REVEAL_MS);
+    H.readText = answerSpeech(q);
+    H.sub = 'say';
+    renderNext();
+    /* nejdřív nechat dozvonit fanfáru a naskočit body, pak teprve mluvit */
+    H.timer = setTimeout(sayAnswer, SAY_DELAY);
+  }
+
+  /* Co se po kole řekne nahlas: správná odpověď a krátký komentář. */
+  function answerSpeech(q) {
+    let played = 0;
+    const right = [];
+    H.players.forEach((p) => {
+      if (p.online || p.ans !== null) played++;
+      if (p.ans === q.k) right.push(p);
+    });
+    let text = 'Správná odpověď: ' + q.a[q.k] + '.';
+    if (played > 1 && right.length === played) text += ' Všichni správně!';
+    else if (played > 1 && right.length === 1) text += ' Správně jen ' + right[0].name + '.';
+    else if (played > 0 && right.length === 0) text += ' Nikdo to nevěděl.';
+    return text;
+  }
+
+  function sayAnswer() {
+    if (H.state !== 'reveal' || H.paused) return;
+    H.sub = 'say';
+    renderNext();
+    readAloud(H.readText, () => startCount(H.gap * 1000));
+  }
+
+  /* Odpočet před dalším kolem — na televizi kroužek s číslem, na telefonu taky. */
+  function startCount(ms) {
+    if (H.state !== 'reveal' || H.paused) return;
+    stopSpeech();
+    H.sub = 'count';
+    H.countTotal = Math.max(ms, H.gap * 1000);
+    H.phaseEnd = performance.now() + ms;
+    H.countSec = -1;
+    broadcast({ t: 'count', ms: ms, total: H.countTotal, last: isLastRound() });
+    renderNext();
+    clearTimeout(H.timer);
+    H.timer = setTimeout(nextQuestion, ms + 40);
+    countTick();
+  }
+
+  function countTick() {
+    if (H.state !== 'reveal' || H.sub !== 'count' || H.paused) return;
+    const left = Math.max(0, H.phaseEnd - performance.now());
+    $('r-arc').style.strokeDashoffset = String(RING * (1 - left / H.countTotal));
+    const secs = Math.ceil(left / 1000);
+    if (secs !== H.countSec) {
+      H.countSec = secs;
+      const n = $('r-count');
+      n.textContent = String(Math.max(1, secs));
+      /* restartovat animaci „cvaknutí“ čísla */
+      n.classList.remove('tock');
+      void n.offsetWidth;
+      n.classList.add('tock');
+      if (secs <= 3 && secs > 0) beep(secs === 1 ? 660 : 520, 0.07, 0.03);
+    }
+    if (left > 0) H.raf = requestAnimationFrame(countTick);
+  }
+
+  /* délka obvodu kroužku odpočtu (r = 19) */
+  const RING = 2 * Math.PI * 19;
+
+  function renderNext() {
+    const say = H.sub === 'say';
+    $('r-say').hidden = !say || !SPEECH.on;
+    $('r-ring').hidden = say;
+    $('r-nextlbl').textContent = say
+      ? ''
+      : (isLastRound() ? 'Konečné pořadí za' : 'Další otázka za');
+    $('r-next').classList.toggle('saying', say);
+    if (say) {
+      $('r-arc').style.strokeDashoffset = '0';
+      $('r-count').textContent = String(H.gap);
+    }
+  }
+
+  /* ---------------------------------------------------------------- pauza
+
+     Pauzu může dát televize (tlačítko, mezerník, P, Play/Pause na ovladači)
+     i kterýkoli telefon. Pokračovat může taky kdokoli. Během pauzy se nic
+     nepočítá, odpovědi se nepřijímají a hlas zmlkne; po návratu se kolo
+     naváže tam, kde přestalo (otázka se přečte znovu, zbylý čas zůstane). */
+
+  function canPause() {
+    return ['intro', 'reading', 'question', 'reveal'].indexOf(H.state) >= 0;
+  }
+
+  function pauseGame(by) {
+    if (!canPause()) return;
+    if (H.paused && !H.resuming) return;
+    const now = performance.now();
+    if (H.resuming) {
+      /* „ještě počkat“ během rozjezdu — zbylý čas už je uložený */
+      clearTimeout(H.resumeTimer);
+      cancelAnimationFrame(H.resumeRaf);
+      H.resuming = false;
+    } else {
+      if (H.state === 'intro') H.left = H.phaseEnd - now;
+      else if (H.state === 'question') H.left = H.deadline - now;
+      else if (H.state === 'reveal' && H.sub === 'count') H.left = H.phaseEnd - now;
+      else H.left = 0;
+      H.left = Math.max(0, H.left);
+      clearTimers();
+    }
+    H.paused = true;
+    H.toggledAt = performance.now();
+    H.pausedBy = by || '';
+    broadcast({ t: 'pause', by: H.pausedBy, where: pauseWhere() });
+    renderPause();
+    beep(440, 0.12, 0.045);
+    setTimeout(() => beep(330, 0.16, 0.045), 110);
+  }
+
+  /* Při otázce a čtení se před návratem odpočítá 3-2-1, ať se všichni stihnou
+     vrátit ke stolu. Předěl a vyhodnocení navážou rovnou. */
+  function resumeGame() {
+    if (!H.paused || H.resuming) return;
+    H.toggledAt = performance.now();
+    const lead = (H.state === 'question' || H.state === 'reading') ? RESUME_MS : 0;
+    if (!lead) { doResume(); return; }
+    H.resuming = true;
+    H.resumeEnd = performance.now() + lead;
+    broadcast({ t: 'resuming', ms: lead });
+    renderPause();
+    let lastSec = -1;
+    const step = () => {
+      if (!H.resuming) return;
+      const left = Math.max(0, H.resumeEnd - performance.now());
+      const secs = Math.max(1, Math.ceil(left / 1000));
+      if (secs !== lastSec) {
+        lastSec = secs;
+        const n = $('pz-count');
+        n.textContent = String(secs);
+        n.classList.remove('tock');
+        void n.offsetWidth;
+        n.classList.add('tock');
+        beep(secs === 1 ? 660 : 520, 0.07, 0.035);
+      }
+      if (left > 0) H.resumeRaf = requestAnimationFrame(step);
+    };
+    step();
+    H.resumeTimer = setTimeout(doResume, lead);
+  }
+
+  function doResume() {
+    clearTimeout(H.resumeTimer);
+    cancelAnimationFrame(H.resumeRaf);
+    H.paused = false;
+    H.resuming = false;
+    H.pausedBy = '';
+    broadcast({ t: 'resume' });
+    renderPause();
+    beep(660, 0.08, 0.04);
+    setTimeout(() => beep(880, 0.1, 0.04), 80);
+
+    if (H.state === 'intro') {
+      runIntro(Math.max(700, H.left));
+    } else if (H.state === 'reading') {
+      readAloud(H.readText, startAnswering);
+    } else if (H.state === 'question') {
+      /* kdo mezitím odpadl, nemusí se na něj čekat */
+      const active = [];
+      H.players.forEach((x) => { if (x.online) active.push(x); });
+      if (active.length && active.every((x) => x.ans !== null)) { finishQuestion(); return; }
+      runQuestion(Math.max(1000, H.left));
+    } else if (H.state === 'reveal') {
+      /* odpověď přerušená v půlce se přečte celá znovu; odpočet dostane aspoň 3 s */
+      if (H.sub === 'say') sayAnswer();
+      else startCount(Math.max(3000, H.left));
+    }
+  }
+
+  function resetPause() {
+    clearTimeout(H.resumeTimer);
+    cancelAnimationFrame(H.resumeRaf);
+    const was = H.paused;
+    H.paused = false;
+    H.resuming = false;
+    H.pausedBy = '';
+    renderPause();
+    if (was) broadcast({ t: 'resume' });
+  }
+
+  function togglePause() {
+    if (H.paused) {
+      if (H.resuming) pauseGame('');
+      else resumeGame();
+    } else {
+      pauseGame('');
+    }
+  }
+
+  /* kde přesně hra stojí — ukáže se v pauze na televizi i na telefonech */
+  function pauseWhere() {
+    const n = H.qi + 1;
+    const of = ' z ' + H.deck.length;
+    if (H.state === 'intro') return 'Za chvíli otázka ' + n + of;
+    if (H.state === 'reading') return 'Otázka ' + n + of + ' · po pauze se přečte znovu';
+    if (H.state === 'question') return 'Otázka ' + n + of + ' · zbývá ' + Math.ceil(H.left / 1000) + ' s na odpověď';
+    if (H.state === 'reveal') {
+      if (H.sub !== 'count') return 'Vyhodnocení otázky ' + n + of;
+      return isLastRound() ? 'Hned potom konečné pořadí' : 'Hned potom otázka ' + (n + 1) + of;
+    }
+    return '';
+  }
+
+  function renderPause() {
+    const box = $('pause');
+    document.body.classList.toggle('ingame', canPause());
+    document.body.classList.toggle('paused', H.paused);
+    const wasOpen = !box.hidden;
+    box.hidden = !H.paused;
+    $('btn-pause').hidden = !canPause() || H.paused;
+    /* fokus na skrytém tlačítku by příští mezerník/Enter poslal do něj */
+    if (wasOpen !== H.paused) {
+      const a = document.activeElement;
+      if (a && (a.id === 'btn-resume' || a.id === 'btn-pause')) a.blur();
+    }
+    if (!H.paused) return;
+
+    $('pz-by').textContent = H.pausedBy
+      ? 'Pozastaveno z telefonu hráče ' + H.pausedBy
+      : 'Pozastaveno na televizi';
+    $('pz-where').textContent = pauseWhere();
+    $('pz-idle').hidden = H.resuming;
+    $('pz-go').hidden = !H.resuming;
+    $('btn-resume').textContent = H.resuming ? '⏸ Ještě počkat' : '▶ Pokračovat';
+    $('pz-hint').textContent = H.resuming
+      ? 'Klepnutím se zase zastaví.'
+      : 'Pokračovat můžeš tady (Enter / mezerník) nebo z kteréhokoli telefonu.';
   }
 
   function endGame() {
     clearTimers();
     H.state = 'end';
+    resetPause();
     const board = ranking();
     H.players.forEach((p) => send(p, {
       t: 'gameover', rank: rankOf(board, p.pid), of: board.length, score: p.score, board: boardLite(board)
@@ -1095,8 +1381,124 @@
     peer: null, conn: null, code: '', name: '', pid: '',
     score: 0, joined: false, tries: 0, retryTimer: 0, openTimer: 0, locked: false,
     hb: 0, heard: 0,
-    avatar: '🙂', color: '#7c5cff', reader: false, readerName: '', voice: null
+    avatar: '🙂', color: '#7c5cff', reader: false, readerName: '', voice: null,
+    speakTimer: 0,
+    /* pauza a odpočet mezi koly */
+    ingame: false, paused: false, before: '', countEnd: 0, countTotal: 0, countIv: 0,
+    resumeEnd: 0, resumeIv: 0
   };
+
+  function phoneHush() {
+    clearTimeout(P.speakTimer);
+    try { if (speechAvailable()) speechSynthesis.cancel(); } catch (e) {}
+  }
+
+  function currentScreen() {
+    for (let i = 0; i < screens.length; i++) if (!screens[i].hidden) return screens[i].id;
+    return '';
+  }
+
+  function setIngame(on) {
+    P.ingame = on;
+    if (!on) { P.paused = false; stopPhoneCount(); stopPhoneResume(); }
+    renderPhonePause();
+  }
+
+  function renderPhonePause() {
+    const b = $('btn-ppause');
+    if (b) b.hidden = !P.ingame || P.paused;
+    document.body.classList.toggle('ingame', P.ingame && !P.paused);
+  }
+
+  /* odpočet na obrazovce výsledku kola */
+  function startPhoneCount(ms, total, last) {
+    stopPhoneCount();
+    P.countEnd = Date.now() + ms;
+    P.countTotal = Math.max(ms, total || ms);
+    $('res-nextlbl').textContent = last ? 'Konečné pořadí za' : 'Další otázka za';
+    $('res-next').hidden = false;
+    let lastSec = -1;
+    const step = () => {
+      const left = Math.max(0, P.countEnd - Date.now());
+      $('res-nbar').style.transform = 'scaleX(' + (left / P.countTotal) + ')';
+      const secs = Math.max(1, Math.ceil(left / 1000));
+      if (secs !== lastSec) {
+        lastSec = secs;
+        const n = $('res-count');
+        n.textContent = String(secs);
+        n.classList.remove('tock');
+        void n.offsetWidth;
+        n.classList.add('tock');
+      }
+      if (left <= 0) stopPhoneCount();
+    };
+    step();
+    P.countIv = setInterval(step, 100);
+  }
+
+  function stopPhoneCount() {
+    clearInterval(P.countIv);
+    P.countIv = 0;
+  }
+
+  function stopPhoneResume() {
+    clearInterval(P.resumeIv);
+    P.resumeIv = 0;
+  }
+
+  function phonePause(by, where) {
+    if (!P.paused) {
+      const cur = currentScreen();
+      P.before = cur && cur !== 'scr-ppause' ? cur : P.before;
+    }
+    P.paused = true;
+    stopPhoneCount();
+    stopPhoneResume();
+    $('pp-by').textContent = by
+      ? (by === P.name ? 'Pozastaveno z tvého telefonu' : 'Pozastaveno z telefonu hráče ' + by)
+      : 'Pozastaveno na televizi';
+    $('pp-where').textContent = where || '';
+    $('pp-go').hidden = true;
+    $('pp-icon').hidden = false;
+    $('btn-presume').textContent = '▶ Pokračovat';
+    $('btn-presume').dataset.act = 'resume';
+    renderPhonePause();
+    show('scr-ppause');
+    vibrate([40, 60, 40]);
+  }
+
+  function phoneResuming(ms) {
+    if (!P.paused) return;
+    P.resumeEnd = Date.now() + ms;
+    $('pp-icon').hidden = true;
+    $('pp-go').hidden = false;
+    $('btn-presume').textContent = '⏸ Ještě počkat';
+    $('btn-presume').dataset.act = 'pause';
+    let lastSec = -1;
+    const step = () => {
+      const secs = Math.max(1, Math.ceil((P.resumeEnd - Date.now()) / 1000));
+      if (secs !== lastSec) {
+        lastSec = secs;
+        const n = $('pp-count');
+        n.textContent = String(secs);
+        n.classList.remove('tock');
+        void n.offsetWidth;
+        n.classList.add('tock');
+        vibrate(15);
+      }
+    };
+    stopPhoneResume();
+    step();
+    P.resumeIv = setInterval(step, 100);
+  }
+
+  function phoneResume() {
+    if (!P.paused) return;
+    P.paused = false;
+    stopPhoneResume();
+    renderPhonePause();
+    if (currentScreen() === 'scr-ppause') show(P.before || 'scr-wait');
+  }
 
   /* ------------------------------------------- předčítání otázek telefonem */
 
@@ -1156,7 +1558,8 @@
       if (P.voice) u.voice = P.voice;
       u.onend = finish;
       u.onerror = finish;
-      setTimeout(() => { try { speechSynthesis.speak(u); } catch (e) { finish(); } }, 60);
+      clearTimeout(P.speakTimer);
+      P.speakTimer = setTimeout(() => { try { speechSynthesis.speak(u); } catch (e) { finish(); } }, 60);
       /* televize má vlastní pojistku, tahle jen uklidí, kdyby engine mlčel */
       setTimeout(finish, Math.min(16000, Math.max(2500, 900 + text.length * 85)));
     } catch (e) { finish(); }
@@ -1324,6 +1727,10 @@
         break;
 
       case 'welcome':
+        /* pauza mohla mezitím skončit — jestli trvá, televize ji pošle znovu */
+        P.paused = false;
+        stopPhoneResume();
+        renderPhonePause();
         P.joined = true;
         P.hb = m.hb || 0;
         P.heard = Date.now();
@@ -1342,7 +1749,28 @@
         cleanupPeer();
         break;
 
+      case 'hush':
+        phoneHush();
+        break;
+
+      case 'pause':
+        phonePause(m.by || '', m.where || '');
+        break;
+
+      case 'resuming':
+        phoneResuming(m.ms || 0);
+        break;
+
+      case 'resume':
+        phoneResume();
+        break;
+
+      case 'count':
+        startPhoneCount(m.ms || 0, m.total || 0, !!m.last);
+        break;
+
       case 'lobby': {
+        setIngame(false);
         const n = (m.names || []).length;
         showWait('Jsi ve hře!', n + (n === 1 ? ' hráč připojen' : (n < 5 ? ' hráči připojeni' : ' hráčů připojeno')), false);
         $('btn-pstart').hidden = false;
@@ -1360,6 +1788,7 @@
         break;
 
       case 'intro':
+        setIngame(true);
         $('btn-pstart').hidden = true;
         showWait(
           m.last ? '🔥 Poslední otázka!' : 'Otázka ' + m.n + ' z ' + m.total,
@@ -1369,6 +1798,7 @@
         break;
 
       case 'reading':
+        setIngame(true);
         $('btn-pstart').hidden = true;
         showWait(
           (m.last ? '🔥 Poslední otázka!' : '🔊 Otázka ' + m.n + ' z ' + m.total),
@@ -1377,6 +1807,7 @@
         break;
 
       case 'question':
+        setIngame(true);
         $('btn-pstart').hidden = true;
         renderPad(m);
         break;
@@ -1386,12 +1817,14 @@
         break;
 
       case 'reveal':
+        setIngame(true);
         P.score = m.score;
         $('p-score').textContent = m.score;
         renderResult(m);
         break;
 
       case 'gameover':
+        setIngame(false);
         renderPlayerEnd(m);
         break;
     }
@@ -1452,6 +1885,23 @@
     else { moved.className = 'moved flat'; moved.textContent = 'Beze změny pořadí'; }
 
     $('res-rank').textContent = m.rank + '. místo z ' + m.of + ' · ' + m.score + ' bodů';
+
+    /* správná odpověď i na telefonu — hlavně když se člověk spletl */
+    const corr = $('res-correct');
+    corr.innerHTML = '';
+    if (typeof m.k === 'number' && m.ans != null) {
+      corr.appendChild(el('span', 'lbl', 'Správně:'));
+      const chip = el('span', 'ansmini a' + m.k);
+      chip.appendChild(el('span', 'sh', SHAPES[m.k]));
+      chip.appendChild(el('span', null, m.ans));
+      corr.appendChild(chip);
+      corr.hidden = false;
+    } else {
+      corr.hidden = true;
+    }
+
+    stopPhoneCount();
+    $('res-next').hidden = true;
     $('scr-result').classList.toggle('good', ok);
     vibrate(ok ? [30, 60, 30] : 120);
     show('scr-result');
@@ -1497,7 +1947,7 @@
     const b = $('btn-voice');
     const info = $('voice-info');
     if (!b || !info) return;
-    b.textContent = SPEECH.on ? '🔊 Čte otázky' : '🔇 Nečte otázky';
+    b.textContent = SPEECH.on ? '🔊 Čte nahlas' : '🔇 Nečte nahlas';
     b.classList.toggle('warn', SPEECH.on && (!speechAvailable() || SPEECH.broken || (SPEECH.probed && !SPEECH.voice)));
     info.textContent = voiceStatus();
   }
@@ -1558,14 +2008,62 @@
     showWait('Čekáme na další hru…', '', false);
   });
 
-  /* klávesnice na TV (funguje i s dálkovým ovladačem, který posílá Enter) */
+  /* klávesnice na TV (funguje i s dálkovým ovladačem, který posílá Enter).
+     Pauza: P, Esc, Pause/Play na ovladači (LG/webOS posílá kódy 19 a 415). */
+  const PAUSE_KEYS = ['p', 'P', 'Escape', 'Pause', 'MediaPlayPause', 'MediaPause', 'MediaPlay', 'MediaStop'];
+  const PAUSE_CODES = [19, 179, 413, 415];
+
   document.addEventListener('keydown', (e) => {
+    if (!document.body.classList.contains('mode-tv')) return;
+    if (e.target && e.target.tagName === 'INPUT') return;
+
+    if (PAUSE_KEYS.indexOf(e.key) >= 0 || PAUSE_CODES.indexOf(e.keyCode) >= 0) {
+      if (!canPause()) return;
+      e.preventDefault();
+      /* Play/Stop jsou jednoznačné, ostatní klávesy pauzu přepínají */
+      if (e.key === 'MediaPlay' || e.keyCode === 415) { if (H.paused && !H.resuming) resumeGame(); }
+      else if (e.key === 'MediaPause' || e.key === 'MediaStop' || e.keyCode === 19 || e.keyCode === 413) { if (!H.paused || H.resuming) pauseGame(''); }
+      else togglePause();
+      return;
+    }
+
     if (e.key !== ' ' && e.key !== 'Enter') return;
+    /* viditelné tlačítko s fokusem si klik obslouží samo (jinak by se akce provedla dvakrát) */
+    const t = e.target;
+    if (t && t.tagName === 'BUTTON' && !t.disabled && t.getClientRects().length) return;
+    if (H.paused) { e.preventDefault(); togglePause(); return; }
     if (H.state === 'lobby' && !$('btn-start').disabled) { e.preventDefault(); beginGame(); }
     else if (H.state === 'intro') { e.preventDefault(); beginReading(); }
     else if (H.state === 'reading') { e.preventDefault(); startAnswering(); }
     else if (H.state === 'reveal') { e.preventDefault(); nextQuestion(); }
     else if (H.state === 'end') { e.preventDefault(); backToLobby(); }
+  });
+
+  /* jedno stisknutí = jedna akce (mezerník kliká až při puštění klávesy) */
+  const settled = () => performance.now() - (H.toggledAt || 0) > 400;
+  $('btn-pause').addEventListener('click', () => { if (settled()) pauseGame(''); });
+  $('btn-resume').addEventListener('click', () => { if (settled()) togglePause(); });
+
+  /* délka odpočtu mezi koly */
+  function renderGapBtn() {
+    $('btn-gap').textContent = '⏱ Odpočet ' + H.gap + ' s';
+  }
+  renderGapBtn();
+  $('btn-gap').addEventListener('click', () => {
+    H.gap = GAPS[(GAPS.indexOf(H.gap) + 1) % GAPS.length];
+    store('gap', String(H.gap));
+    renderGapBtn();
+  });
+
+  $('btn-ppause').addEventListener('click', () => {
+    try { if (P.conn && P.conn.open) P.conn.send({ t: 'pause' }); } catch (e) {}
+    vibrate(25);
+  });
+
+  $('btn-presume').addEventListener('click', () => {
+    const act = $('btn-presume').dataset.act === 'pause' ? 'pause' : 'resume';
+    try { if (P.conn && P.conn.open) P.conn.send({ t: act }); } catch (e) {}
+    vibrate(25);
   });
 
   /* telefon se probudí po uspání → hned zkusit spojení */

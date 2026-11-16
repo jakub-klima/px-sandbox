@@ -748,6 +748,213 @@
     font-size: clamp(0.8rem, 1.8vmin, 1.1rem);
     color: var(--dim);
   }
+
+  /* ---------- odpočet do dalšího kola ---------- */
+
+  .nextbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(0.6rem, 2vmin, 1.4rem);
+    /* pevná výška, ať tabulka neposkočí, když se čtení vystřídá s odpočtem */
+    min-height: clamp(3.2rem, 10vmin, 6.5rem);
+  }
+  .nextbar .reading { padding: 0; }
+  .nlbl {
+    font-size: clamp(1rem, 2.8vmin, 2rem);
+    font-weight: 800;
+    color: var(--dim);
+    letter-spacing: 0.02em;
+  }
+  .nlbl:empty { display: none; }
+
+  .ring {
+    position: relative;
+    width: clamp(3.2rem, 10vmin, 6.5rem);
+    aspect-ratio: 1;
+    flex: 0 0 auto;
+  }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+  .ring circle { fill: none; stroke-width: 4; }
+  .ring .trk { stroke: rgba(255, 255, 255, 0.1); }
+  .ring .arc {
+    stroke: var(--accent);
+    stroke-linecap: round;
+    stroke-dasharray: 119.38;
+    stroke-dashoffset: 0;
+  }
+  .ring b {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: clamp(1.4rem, 4.6vmin, 3rem);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* číslo při každé změně „cvakne“ */
+  .tock { animation: tock 0.45s cubic-bezier(0.2, 1.4, 0.4, 1); }
+  @keyframes tock {
+    from { transform: scale(1.45); opacity: 0.3; }
+    to { transform: scale(1); opacity: 1; }
+  }
+
+  /* ---------- pauza (TV) ---------- */
+
+  .pause {
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(0.5rem, 1.8vmin, 1.3rem);
+    padding: 2rem;
+    text-align: center;
+    /* neprůhledné, ať se během pauzy nedá v klidu přemýšlet nad odpověďmi */
+    background-color: var(--bg);
+    background-image: radial-gradient(circle at 50% 40%, rgba(124, 92, 255, 0.2), transparent 55%);
+  }
+
+  /* dvě svislé čárky — kreslené, ať nezáleží na emoji fontu televize */
+  .pzicon {
+    display: flex;
+    gap: 0.22em;
+    height: 1em;
+    font-size: clamp(3.5rem, 15vmin, 9rem);
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  .pzicon i {
+    width: 0.3em;
+    border-radius: 0.08em;
+    background: var(--accent);
+    box-shadow: 0 0 0.3em rgba(124, 92, 255, 0.5);
+  }
+  .pztitle {
+    font-size: clamp(2rem, 8vmin, 5.5rem);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .pzwhere {
+    font-size: clamp(1rem, 2.8vmin, 1.9rem);
+    font-weight: 700;
+    color: #cfc2ff;
+  }
+  .pzgo { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; }
+  .pzgo .muted { font-size: clamp(1rem, 2.6vmin, 1.7rem); font-weight: 700; }
+  .pzcount {
+    display: block;
+    font-size: clamp(4rem, 20vmin, 13rem);
+    line-height: 1;
+    font-weight: 800;
+    color: var(--accent);
+    text-shadow: 0 0 40px rgba(124, 92, 255, 0.6);
+    font-variant-numeric: tabular-nums;
+  }
+  .pause .btn { margin-top: clamp(0.4rem, 2vmin, 1.4rem); }
+  .pause .btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  .pzhint { font-size: clamp(0.8rem, 1.8vmin, 1.1rem); }
+
+  .pausebtn {
+    position: fixed;
+    right: clamp(0.8rem, 2vmin, 1.6rem);
+    bottom: clamp(0.8rem, 2vmin, 1.6rem);
+    z-index: 4;
+    padding: 0.55rem 1rem;
+    background: rgba(7, 7, 15, 0.7);
+    font-size: clamp(0.85rem, 1.8vmin, 1.1rem);
+  }
+
+  /* ---------- pauza a odpočet (telefon) ---------- */
+
+  .ppause {
+    position: fixed;
+    right: 0.8rem;
+    bottom: calc(0.8rem + env(safe-area-inset-bottom, 0px));
+    z-index: 4;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.28rem;
+  }
+  .ppause i { width: 0.32rem; height: 1.05rem; border-radius: 2px; background: var(--dim); }
+  .ppause:active { transform: scale(0.94); background: rgba(124, 92, 255, 0.25); }
+
+  /* stavový řádek pod tlačítky odpovědí drží místo pro kulaté tlačítko pauzy,
+     ať se omylem netrefí do odpovědi */
+  body.mode-phone.ingame #p-status {
+    min-height: 3rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 3.6rem;
+  }
+
+  #scr-ppause .pzicon { font-size: 4.5rem; }
+  #scr-ppause .pztitle { font-size: 2.6rem; }
+  #scr-ppause .pzcount { font-size: 7rem; }
+  #scr-ppause .btn { margin-top: 0.8rem; min-width: 14rem; }
+
+  .rescorrect {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.4rem;
+    font-weight: 700;
+  }
+  .rescorrect .lbl { color: var(--dim); font-size: 0.9rem; }
+  .ansmini {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.9rem;
+    border-radius: 12px;
+    background: var(--c);
+    color: #fff;
+    box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+  }
+  .ansmini.a2 { color: #2a1c00; }
+
+  .pnext {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem 0.6rem;
+    margin-top: 0.8rem;
+    font-weight: 700;
+    color: var(--dim);
+  }
+  .pnext b {
+    font-size: 1.6rem;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    min-width: 1.2ch;
+  }
+  .pnext .nbar {
+    grid-column: 1 / -1;
+    width: 12rem;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .pnext .nbar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left;
+  }
 </style>
 </head>
 <body>
@@ -790,7 +997,8 @@
   <div class="row" style="justify-content: space-between;">
     <div class="brand">Px<span>Quiz</span></div>
     <div class="row">
-      <button class="btn ghost" id="btn-voice">🔊 Čte otázky</button>
+      <button class="btn ghost" id="btn-voice">🔊 Čte nahlas</button>
+      <button class="btn ghost" id="btn-gap" title="Jak dlouho se čeká před další otázkou">⏱ Odpočet 5 s</button>
       <button class="btn ghost" id="btn-fs">⛶ Celá obrazovka</button>
     </div>
   </div>
@@ -854,6 +1062,19 @@
   <div class="answers" id="r-answers"></div>
   <div class="note" id="r-note" hidden></div>
   <div class="board" id="r-board" style="flex: 1; justify-content: center;"></div>
+  <div class="nextbar" id="r-next">
+    <div class="reading saying" id="r-say" hidden>
+      <span class="wave"><i></i><i></i><i></i><i></i></span> Čtu správnou odpověď…
+    </div>
+    <span class="nlbl" id="r-nextlbl"></span>
+    <div class="ring" id="r-ring" hidden>
+      <svg viewBox="0 0 44 44" aria-hidden="true">
+        <circle class="trk" cx="22" cy="22" r="19"></circle>
+        <circle class="arc" id="r-arc" cx="22" cy="22" r="19"></circle>
+      </svg>
+      <b id="r-count">5</b>
+    </div>
+  </div>
 </section>
 
 <!-- ======== TV: KONEC ======== -->
@@ -905,6 +1126,25 @@
   <div class="badges" id="res-badges"></div>
   <div class="moved flat" id="res-moved"></div>
   <div class="muted" id="res-rank"></div>
+  <div class="rescorrect" id="res-correct" hidden></div>
+  <div class="pnext" id="res-next" hidden>
+    <span id="res-nextlbl">Další otázka za</span>
+    <b id="res-count">5</b>
+    <div class="nbar"><i id="res-nbar"></i></div>
+  </div>
+</section>
+
+<!-- ======== TELEFON: PAUZA ======== -->
+<section class="screen center" id="scr-ppause" hidden>
+  <div class="pzicon" id="pp-icon"><i></i><i></i></div>
+  <div class="pzgo" id="pp-go" hidden>
+    <div class="muted">Pokračujeme za</div>
+    <b class="pzcount" id="pp-count">3</b>
+  </div>
+  <div class="pztitle">Pauza</div>
+  <div class="muted" id="pp-by"></div>
+  <div class="muted" id="pp-where" style="font-size: .9rem;"></div>
+  <button class="btn big" id="btn-presume" data-act="resume">▶ Pokračovat</button>
 </section>
 
 <!-- ======== TELEFON: KONEC ======== -->
@@ -921,6 +1161,22 @@
   <div style="font-size: 1.2rem; font-weight: 700; max-width: 30ch;" id="err-text"></div>
   <button class="btn" onclick="location.reload()">Zkusit znovu</button>
 </section>
+
+<!-- ======== PAUZA (TV) ======== -->
+<div class="pause" id="pause" hidden>
+  <div class="pzicon" id="pz-idle"><i></i><i></i></div>
+  <div class="pzgo" id="pz-go" hidden>
+    <div class="muted">Pokračujeme za</div>
+    <b class="pzcount" id="pz-count">3</b>
+  </div>
+  <div class="pztitle">Pauza</div>
+  <div class="pzwhere" id="pz-where"></div>
+  <div class="muted" id="pz-by"></div>
+  <button class="btn big" id="btn-resume">▶ Pokračovat</button>
+  <div class="muted pzhint" id="pz-hint"></div>
+</div>
+<button class="btn ghost pausebtn" id="btn-pause" hidden title="Pauza (P)">⏸ Pauza</button>
+<button class="ppause" id="btn-ppause" hidden aria-label="Pauza"><i></i><i></i></button>
 
 <canvas id="confetti" hidden></canvas>
 <div class="toast" id="toast" hidden></div>

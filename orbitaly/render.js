@@ -5,6 +5,8 @@
 (function (global) {
   'use strict';
   const MAXC = 24;
+  const TEMA_LAB = { top: [0.050, 0.047, 0.058], bot: [0.016, 0.017, 0.022], glow: [0.060, 0.048, 0.036], glowR: 2.2 };
+  const TEMA_NOC = { top: [0.085, 0.080, 0.190], bot: [0.018, 0.018, 0.050], glow: [0.080, 0.072, 0.190], glowR: 1.6 };
   const BANKA = 20;           // řádků radiální tabulky na jednu sadu
   const TW = global.Fyzika.TW;
 
@@ -354,15 +356,17 @@
   uniform vec2 uRes;
   uniform vec2 uCenter;
   uniform float uSeed;
+  uniform vec3 uTop;
+  uniform vec3 uBot;
+  uniform vec3 uGlow;
+  uniform float uGlowR;
   out vec4 fragColor;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
   void main(){
     vec2 asp = vec2(uRes.x / uRes.y, 1.0);
     vec2 p = (vUv - uCenter) * asp;
-    vec3 top = vec3(0.050, 0.047, 0.058);
-    vec3 bot = vec3(0.016, 0.017, 0.022);
-    vec3 c = mix(bot, top, smoothstep(-0.2, 1.1, vUv.y));
-    c += vec3(0.060, 0.048, 0.036) * exp(-dot(p, p) * 2.2);
+    vec3 c = mix(uBot, uTop, smoothstep(-0.2, 1.1, vUv.y));
+    c += uGlow * exp(-dot(p, p) * uGlowR);
     float v = length((vUv - 0.5) * asp);
     c *= 1.0 - 0.45 * smoothstep(0.35, 1.15, v);
     c += (hash(vUv * uRes) - 0.5) / 255.0 * 1.5;
@@ -416,24 +420,36 @@
   in vec3 aCol;
   uniform mat4 uVP;
   uniform float uSize;
+  uniform float uTime;
+  uniform float uTwinkle;
+  uniform float uScale;
   ${GLSL_CUT}
   out vec3 vCol;
+  out float vTw;
   void main(){
-    gl_Position = uVP * vec4(aPos, 1.0);
-    gl_PointSize = uSize / gl_Position.w;
-    if (clipped(aPos)) { gl_Position = vec4(3.0, 3.0, 3.0, 1.0); gl_PointSize = 0.0; }
+    // každý bod „bliká“ vlastním tempem – oblak vypadá jako živé měření polohy elektronu
+    float id = float(gl_VertexID);
+    float h1 = fract(sin(id * 12.9898) * 43758.5453);
+    float h2 = fract(sin(id * 78.233 + 1.7) * 24634.6345);
+    float w = 0.5 + 0.5 * sin(uTime * (0.7 + 1.9 * h2) + h1 * 6.2831853);
+    vTw = mix(1.0, w * w * w * 2.6, uTwinkle);
+    vec3 pos = aPos * uScale;
+    gl_Position = uVP * vec4(pos, 1.0);
+    gl_PointSize = uSize / gl_Position.w * mix(1.0, 0.55 + 0.9 * h2, uTwinkle);
+    if (clipped(pos) || vTw < 0.004) { gl_Position = vec4(3.0, 3.0, 3.0, 1.0); gl_PointSize = 0.0; }
     vCol = aCol;
   }`;
   const FS_PTS = `#version 300 es
   precision highp float;
   in vec3 vCol;
+  in float vTw;
   uniform float uInt;
   out vec4 fragColor;
   void main(){
     vec2 q = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(q, q);
     if (r2 > 1.0) discard;
-    float a = exp(-r2 * 3.2) * uInt;
+    float a = exp(-r2 * 3.2) * uInt * vTw;
     fragColor = vec4(vCol * a, a);
   }`;
 
@@ -489,6 +505,10 @@
 
       this._initLines();
       this.pts = [this._ptsBuf(), this._ptsBuf()];
+      const j = this._ptsBuf();
+      gl.bindBuffer(gl.ARRAY_BUFFER, j.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 1, 0.93, 0.98]), gl.STATIC_DRAW);
+      this.jadroVao = j.vao;
     }
 
     _ptsBuf() {
@@ -618,6 +638,11 @@
       gl.uniform2f(this.progBg.u.uRes, W, H);
       gl.uniform2f(this.progBg.u.uCenter, 0.5, 0.5 + (s.cam.shiftY || 0) * 0.5);
       gl.uniform1f(this.progBg.u.uSeed, 0);
+      const tema = s.tema || TEMA_LAB;
+      gl.uniform3fv(this.progBg.u.uTop, tema.top);
+      gl.uniform3fv(this.progBg.u.uBot, tema.bot);
+      gl.uniform3fv(this.progBg.u.uGlow, tema.glow);
+      gl.uniform1f(this.progBg.u.uGlowR, tema.glowR);
       gl.bindVertexArray(this.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -642,12 +667,28 @@
         gl.uniform2fv(this.progPts.u.uCutB, s.cutB);
         const base = Math.min(W, H) * 0.0062 * s.velikostBodu;
         gl.uniform1f(this.progPts.u.uSize, base * s.cam.dist);
+        gl.uniform1f(this.progPts.u.uTime, s.cas || 0);
+        gl.uniform1f(this.progPts.u.uTwinkle, s.trpyt || 0);
         for (const b of s.body) {
           const buf = this.pts[b.i];
           if (!buf.n || b.alpha <= 0.001) continue;
           gl.uniform1f(this.progPts.u.uInt, b.alpha * s.jasBodu);
+          gl.uniform1f(this.progPts.u.uScale, b.scale || 1);
           gl.bindVertexArray(buf.vao);
           gl.drawArrays(gl.POINTS, 0, buf.n);
+        }
+        if (s.jadro) {
+          // zářící jádro
+          gl.uniform1f(this.progPts.u.uTwinkle, 0);
+          gl.uniform1f(this.progPts.u.uScale, 1);
+          gl.uniform1i(this.progPts.u.uCut, 0);
+          gl.bindVertexArray(this.jadroVao);
+          gl.uniform1f(this.progPts.u.uSize, Math.min(W, H) * 0.07 * s.cam.dist * s.jadro);
+          gl.uniform1f(this.progPts.u.uInt, 0.55);
+          gl.drawArrays(gl.POINTS, 0, 1);
+          gl.uniform1f(this.progPts.u.uSize, Math.min(W, H) * 0.014 * s.cam.dist * s.jadro);
+          gl.uniform1f(this.progPts.u.uInt, 1.6);
+          gl.drawArrays(gl.POINTS, 0, 1);
         }
         gl.bindVertexArray(null);
         return { akumulovano: false };
@@ -745,5 +786,5 @@
     }
   }
 
-  global.OrbRenderer = { Renderer, BANKA, MAXC, M4 };
+  global.OrbRenderer = { Renderer, BANKA, MAXC, M4, TEMA_LAB, TEMA_NOC };
 })(window);

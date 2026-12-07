@@ -70,6 +70,8 @@
     pevne: false,
     pevneR: 0,
     soucet: false,
+    lab: false,
+    hraje: false,
     multi: false,
     tabulka: true,
     zobr: {
@@ -115,6 +117,24 @@
     const code = pref.find((c) => obsazeni(p, n, l, c) > 0);
     return { n, l, code: code === undefined ? pref[0] : code };
   }
+
+  /** Podslupka a orbital elektronu, který přibyl oproti předchozímu prvku. */
+  function posledniElektron(p) {
+    const pred = p.Z > 1 ? P.PRVKY[p.Z - 2].konf.obs : {};
+    let best = null;
+    for (const [n, l] of P.MADELUNG) {
+      const k = P.klic(n, l);
+      const d = (p.konf.obs[k] || 0) - (pred[k] || 0);
+      if (d > 0 && (!best || d >= best.d)) best = { n, l, d };
+    }
+    const { n, l } = best;
+    const e = p.konf.obs[P.klic(n, l)];
+    const m = 2 * l + 1;
+    const orb = P.ORBITALY[l][(e - 1) % m];
+    return { n, l, code: orb.code, e, spin: e <= m ? '↑' : '↓' };
+  }
+  const rezimEf = () => (S.lab ? S.rezim : 2);
+  const pocetEf = () => (S.lab ? S.pocet : (window.matchMedia('(max-width: 900px)').matches ? 50000 : 90000));
 
   /* ---------------- renderer ---------------- */
   const canvas = $('#gl');
@@ -166,6 +186,7 @@
     const f = fyzVyber();
     const zobr = S.zobr[f.typ];
     const volby = { velicina: zobr.velicina, faze: S.faze };
+    if (!S.lab && f.typ === 'orbitaly') volby.barvy = F.BARVA_L[f.orbs[0].l];
     const sada = f.typ === 'atom' ? F.sadaAtomu(f.podslupky, volby) : F.sadaOrbitalu(f.orbs, volby);
     const mocnina = zobr.jadro ? 2 : 1;
     let rScene = sada.rScene;
@@ -191,7 +212,7 @@
 
   function zajisti(set) {
     if (!set) return;
-    if (S.rezim === 1) {
+    if (rezimEf() === 1) {
       set.skupiny.forEach((g) => {
         if (!g.rozd) {
           const pod = { radky: set.sada.radky, komponenty: g.komp.map((i) => set.sada.komponenty[i]) };
@@ -200,8 +221,8 @@
       });
     }
     set.skupiny.forEach((g) => { if (g.rozd) g.iso = F.prahPro(g.rozd, S.podil); });
-    if (S.rezim === 2 && !set.body && R) {
-      R.nahrajBody(set.banka, F.generujBody(zdrojeBodu(set), S.pocet, set.rScene, set.mocnina, 7 + S.Z));
+    if (rezimEf() === 2 && !set.body && R) {
+      R.nahrajBody(set.banka, F.generujBody(zdrojeBodu(set), pocetEf(), set.rScene, set.mocnina, 7 + S.Z));
       set.body = true;
     }
   }
@@ -324,6 +345,7 @@
   let posl = performance.now();
   let pocitadlo = 0;
   let shiftCil = 0, vidnoCil = 1;
+  let dalsiKrok = 0;
   function smycka(now) {
     const dt = Math.min(0.1, (now - posl) / 1000);
     const frameMs = now - posl;
@@ -343,8 +365,8 @@
       if (resetAnim.t >= 1) resetAnim = null;
       pohyb = true;
     }
-    if (S.rotace && !ptrs.size && now - posledniInterakce > 3500) {
-      cam.yaw += dt * 0.16;
+    if ((S.rotace || !S.lab) && !ptrs.size && now - posledniInterakce > 3500) {
+      cam.yaw += dt * (S.lab ? 0.16 : 0.22);
       pohyb = true;
     }
     if (Math.abs(cam.shiftY - shiftCil) > 1e-4 || Math.abs(cam.vidno - vidnoCil) > 1e-4) {
@@ -362,9 +384,13 @@
       pohyb = true;
     }
 
+    if (!S.lab) {
+      if (S.hraje && now >= dalsiKrok) { krok(1); dalsiKrok = now + 2100; }
+      pohyb = true; // třpytící se body se kreslí pořád
+    }
     if (pohyb) akum = 0;
     const AKUM = S.rezim === 0 ? 48 : 24;
-    const potreba = R && scena.cur && (pohyb || dirty || (S.rezim !== 2 && akum < AKUM));
+    const potreba = R && scena.cur && (pohyb || dirty || (rezimEf() !== 2 && akum < AKUM));
     if (potreba) {
       // dynamické rozlišení: v pohybu podle výkonu, v klidu plné (omezené počtem pixelů)
       if (pohyb) {
@@ -385,17 +411,21 @@
       const res = R.vykresli({
         cam, dpr,
         komponenty: st.komp, rScene: st.rScene, mocnina: st.mocnina,
-        rezim: S.rezim,
+        rezim: rezimEf(),
+        tema: S.lab ? OR.TEMA_LAB : OR.TEMA_NOC,
+        cas: now / 1000, trpyt: S.lab ? 0 : 1, jadro: S.lab ? 0 : 1,
         gain: (atomovy ? 2.6 : 5) * zb.jas, range: zb.rozsah, expozice: 1.3,
         absorb: atomovy ? 0.25 : 0.6, hot: atomovy ? 0.2 : 0.3, lit: atomovy ? 0 : 1,
-        rez: S.rez, cutA: rot(f, Math.PI / 4), cutB: rot(f, -Math.PI / 4),
-        sklo: S.sklo, osy: S.osy,
+        rez: S.lab ? S.rez : 0, cutA: rot(f, Math.PI / 4), cutB: rot(f, -Math.PI / 4),
+        sklo: S.sklo, osy: S.lab && S.osy,
         skala: sk, akumulace: akum,
         steps: S.rezim === 0 ? (pohyb ? 140 : 190) : (pohyb ? 170 : 240),
-        body: [{ i: scena.cur.banka, alpha: st.e }].concat(scena.prev ? [{ i: scena.prev.banka, alpha: 1 - st.e }] : []),
-        velikostBodu: S.velikost * Math.pow(60000 / S.pocet, 0.25) * (cssW < 600 ? 1.25 : 1),
-        jasBodu: 0.3 * Math.sqrt(60000 / S.pocet) * (atomovy ? 0.7 : 1 / Math.sqrt(S.vyber.orbs.length)),
+        // body obou sad se při přechodu plynule přeškálují – je vidět, jak orbital roste nebo se zmenšuje
+        body: [{ i: scena.cur.banka, alpha: st.e, scale: scena.cur.rScene / st.rScene }].concat(scena.prev ? [{ i: scena.prev.banka, alpha: 1 - st.e, scale: scena.prev.rScene / st.rScene }] : []),
+        velikostBodu: S.lab ? S.velikost * Math.pow(60000 / S.pocet, 0.25) * (cssW < 600 ? 1.25 : 1) : 0.85 * (cssW < 600 ? 1.3 : 1),
+        jasBodu: S.lab ? 0.3 * Math.sqrt(60000 / S.pocet) * (atomovy ? 0.7 : 1 / Math.sqrt(S.vyber.orbs.length)) : 0.075 * Math.sqrt(90000 / pocetEf()),
       });
+      if (!S.lab) kresliFx(now);
       if (res.akumulovano) akum = res.reset ? 1 : akum + 1;
       dirty = false;
       aktualizujPopisky(st);
@@ -499,6 +529,17 @@
   }
   mq.addEventListener('change', umistiDock);
   function aktualizujDock() {
+    if (!S.lab) {
+      requestAnimationFrame(() => {
+        const st = $('#stage').getBoundingClientRect();
+        const yt = $('#jedn .j-top').getBoundingClientRect().bottom - st.top;
+        const yb = $('#jedn .j-bottom').getBoundingClientRect().top - st.top;
+        const H = Math.max(1, st.height);
+        vidnoCil = Math.max(0.25, (yb - yt) / H);
+        shiftCil = 1 - (yt + yb) / H;
+      });
+      return;
+    }
     const dock = $('#dock');
     dock.classList.toggle('collapsed', !S.tabulka);
     $('#toggleLab').textContent = S.tabulka ? 'Skrýt tabulku' : 'Tabulka prvků';
@@ -553,7 +594,11 @@
     Z = Math.max(1, Math.min(118, Z));
     const p = P.PRVKY[Z - 1];
     S.Z = Z;
-    if (S.vyber.typ === 'orbitaly') {
+    if (!S.lab) {
+      const o = posledniElektron(p);
+      S.vyber = { typ: 'orbitaly', orbs: [{ n: o.n, l: o.l, code: o.code }] };
+      S.auto = true;
+    } else if (S.vyber.typ === 'orbitaly') {
       const nmax = nmaxPrvku(p);
       const platne = !S.auto && S.vyber.orbs.every((o) => o.n <= nmax || S.volny);
       if (!platne) { S.vyber = { typ: 'orbitaly', orbs: [valencni(p)] }; S.auto = true; S.volny = false; }
@@ -602,6 +647,10 @@
   /* ---------------- URL ---------------- */
   function zapisHash() {
     const p = prvek();
+    if (!S.lab) {
+      if (location.hash !== '#' + p.sym) history.replaceState(null, '', '#' + p.sym);
+      return;
+    }
     let s = p.sym + '/';
     if (S.vyber.typ === 'atom') s += 'atom';
     else s += S.vyber.orbs.map(orbKlic).join('+');
@@ -615,6 +664,8 @@
     const p = P.PRVKY.find((x) => x.sym.toLowerCase() === (sym || '').toLowerCase()) || P.PRVKY[(+sym || 0) - 1];
     if (!p) return false;
     S.Z = p.Z;
+    S.lab = sel !== undefined;
+    if (!S.lab) { const o = posledniElektron(p); S.vyber = { typ: 'orbitaly', orbs: [{ n: o.n, l: o.l, code: o.code }] }; return true; }
     if (sel === 'atom') { S.vyber = { typ: 'atom' }; return true; }
     const orbs = [];
     (sel || '').split('+').forEach((k) => {
@@ -638,11 +689,12 @@
     }
     return true;
   }
-  window.addEventListener('hashchange', () => { if (ctiHash()) { prestav(); vykresliUI(); } });
+  window.addEventListener('hashchange', () => { const lab = S.lab; if (ctiHash()) { if (lab !== S.lab) nastavLab(S.lab, true); else { prestav(); vykresliUI(); } } });
 
   /* ---------------- UI: vykreslení panelů ---------------- */
   function vykresliUI() {
     const p = prvek();
+    jednoduchyUI(p);
     document.title = `${p.nazev} – Orbitárium`;
     // tabulka
     $$('.cell', ptable).forEach((c) => c.classList.toggle('sel', +c.dataset.z === p.Z));
@@ -1155,6 +1207,13 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
     if (t && t.type === 'range' && (k.startsWith('Arrow'))) return;
+    if (!S.lab) {
+      if (k === 'ArrowRight') { zastav(); krok(1); e.preventDefault(); }
+      else if (k === 'ArrowLeft') { zastav(); krok(-1); e.preventDefault(); }
+      else if (k === ' ') { prehraj(); e.preventDefault(); }
+      else if (k === 'l' || k === 'L') nastavLab(true);
+      return;
+    }
     if (k === 'ArrowRight') { vyberPrvek(S.Z + 1); e.preventDefault(); }
     else if (k === 'ArrowLeft') { vyberPrvek(S.Z - 1); e.preventDefault(); }
     else if (k === 'ArrowDown') { posunOrbital(1); e.preventDefault(); }
@@ -1167,14 +1226,202 @@
     else if (k === '/') { hledat.focus(); e.preventDefault(); }
   });
 
+  /* ================= jednoduchý pohled ================= */
+  const BL_CSS = { s: '255,189,92', p: '255,107,158', d: '107,173,255', f: '189,143,255' };
+  const jTable = $('#jTable');
+  function postavMiniTabulku() {
+    const frag = document.createDocumentFragment();
+    for (const p of P.PRVKY) {
+      const b = document.createElement('button');
+      b.className = 'jc';
+      b.dataset.z = p.Z;
+      b.dataset.b = p.blok;
+      b.style.gridRow = p.poloha.r;
+      b.style.gridColumn = p.poloha.s;
+      b.textContent = p.sym;
+      b.title = `${p.Z} ${p.nazev}`;
+      frag.appendChild(b);
+    }
+    jTable.appendChild(frag);
+    jTable.addEventListener('click', (e) => {
+      const c = e.target.closest('.jc');
+      if (!c) return;
+      zastav();
+      const z = +c.dataset.z;
+      if (z === S.Z + 1) krok(1); else { zrusKometu(); vyberPrvek(z); }
+    });
+  }
+
+  function jednoduchyUI(p) {
+    const o = posledniElektron(p);
+    const kap = 2 * (2 * o.l + 1);
+    const jedn = $('#jedn');
+    jedn.style.setProperty('--ac', BL_CSS[LZ[o.l]]);
+    const swap = (el, html) => {
+      if (el.innerHTML === html) return;
+      el.innerHTML = html;
+      el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap');
+    };
+    swap($('#jZ'), String(p.Z));
+    swap($('#jSym'), p.sym);
+    swap($('#jName'), p.nazev);
+    swap($('#jOrb'), `${o.n}${LZ[o.l]}<sup>${o.e}</sup>`);
+    const vyj = VYSVETLENI[p.Z];
+    $('#jSubTxt').innerHTML = `podslupka ${LZ[o.l]}: ${o.e} z ${kap} elektronů<br><span>orbital ${orbHtml(o)} · spin ${o.spin}</span>` +
+      (vyj ? `<br><span class="j-vyj">výjimka: ${konfText(p)}</span>` : '');
+    const Zeff = P.efektivniNaboj(p.Z, p.konf, o.n, o.l);
+    const ri = F.radialInfo(o.n, o.l, F.zMeritko(o.n, o.l, Zeff));
+    const pm = ri.rPeak * F.A0_PM;
+    $('#jPm').textContent = (pm >= 10 ? fmt(pm, 0) : fmt(pm, 1)) + ' pm';
+    // logaritmická osa 10 – 1000 pm
+    const x = Math.max(0, Math.min(1, (Math.log10(pm) - 1) / 2));
+    $('#jDot').style.left = (x * 100).toFixed(2) + '%';
+    $$('.jc', jTable).forEach((c) => {
+      const z = +c.dataset.z;
+      c.classList.toggle('on', z <= p.Z);
+      c.classList.toggle('cur', z === p.Z);
+    });
+    $('#jPlay').classList.toggle('on', S.hraje);
+    $('#jPlay').setAttribute('aria-label', S.hraje ? 'Pozastavit' : 'Přehrát');
+  }
+
+  /* kometa – přilétající elektron */
+  const fx = $('#fx');
+  const g2 = fx.getContext('2d');
+  let kometa = null;
+  const zablesky = [];
+  function zrusKometu() {
+    if (kometa) { const k = kometa; kometa = null; k.priletu(); }
+  }
+  function krok(d) {
+    const Z = S.Z + d;
+    if (Z < 1 || Z > 118) { zastav(); return; }
+    if (d !== 1) { zrusKometu(); vyberPrvek(Z); return; }
+    zrusKometu();
+    // text se změní hned, oblak až po příletu elektronu
+    S.Z = Z;
+    jednoduchyUI(prvek());
+    document.title = `${prvek().nazev} – Orbitárium`;
+    zapisHash();
+    const W = fx.clientWidth, H = fx.clientHeight;
+    const a = -Math.PI / 2 + (Math.random() * 0.9 + 0.25) * (Math.random() < 0.5 ? -1 : 1);
+    const L = Math.hypot(W, H) * 0.6;
+    const o = R ? R.promitni([0, 0, 0], cssW, cssH) : [W / 2, H / 2];
+    const from = [o[0] + Math.cos(a) * L, o[1] + Math.sin(a) * L];
+    const strana = Math.random() < 0.5 ? -1 : 1;
+    const ctrl = [(from[0] + o[0]) / 2 - Math.sin(a) * L * 0.35 * strana, (from[1] + o[1]) / 2 + Math.cos(a) * L * 0.35 * strana];
+    const barva = $('#jedn').style.getPropertyValue('--ac') || '255,255,255';
+    kometa = {
+      t0: performance.now(), dur: S.kometaMs || 1050, from, ctrl, barva,
+      priletu: () => {
+        vyberPrvek(Z, true);
+        zablesky.push({ t0: performance.now(), barva });
+      },
+    };
+  }
+  function kresliFx(now) {
+    const d = Math.min(window.devicePixelRatio || 1, 2);
+    const W = fx.clientWidth, H = fx.clientHeight;
+    if (fx.width !== Math.round(W * d) || fx.height !== Math.round(H * d)) { fx.width = Math.round(W * d); fx.height = Math.round(H * d); }
+    g2.setTransform(d, 0, 0, d, 0, 0);
+    g2.clearRect(0, 0, W, H);
+    g2.globalCompositeOperation = 'lighter';
+    const o = R.promitni([0, 0, 0], cssW, cssH) || [W / 2, H / 2];
+    if (kometa) {
+      const k = kometa;
+      const t = Math.max(0, Math.min(1, (now - k.t0) / k.dur));
+      const bez = (u) => {
+        const v = 1 - u;
+        return [v * v * k.from[0] + 2 * v * u * k.ctrl[0] + u * u * o[0], v * v * k.from[1] + 2 * v * u * k.ctrl[1] + u * u * o[1]];
+      };
+      const e = (u) => { u = Math.max(0, u); return u * u * (1.6 - 0.6 * u); };
+      const N = 44;
+      g2.lineCap = 'round';
+      for (const [sirka, alfa] of [[14, 0.10], [5, 0.55], [1.6, 0.9]]) {
+        for (let i = 0; i < N; i++) {
+          const u0 = e(t - 0.42 * (i + 1) / N), u1 = e(t - 0.42 * i / N);
+          if (u1 <= 0) break;
+          const a = bez(u0), b = bez(u1);
+          const f = 1 - i / N;
+          g2.strokeStyle = alfa > 0.8 ? `rgba(255,255,255,${alfa * f * f})` : `rgba(${k.barva},${alfa * f * f})`;
+          g2.lineWidth = 0.4 + sirka * f;
+          g2.beginPath(); g2.moveTo(a[0], a[1]); g2.lineTo(b[0], b[1]); g2.stroke();
+        }
+      }
+      const h = bez(e(t));
+      const gr = g2.createRadialGradient(h[0], h[1], 0, h[0], h[1], 22);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.18, `rgba(${k.barva},0.9)`);
+      gr.addColorStop(1, `rgba(${k.barva},0)`);
+      g2.fillStyle = gr;
+      g2.beginPath(); g2.arc(h[0], h[1], 22, 0, Math.PI * 2); g2.fill();
+      if (t >= 1) { kometa = null; k.priletu(); }
+    }
+    for (let i = zablesky.length - 1; i >= 0; i--) {
+      const z = zablesky[i];
+      const t = Math.max(0, (now - z.t0) / 700);
+      if (t >= 1) { zablesky.splice(i, 1); continue; }
+      const r = 10 + 150 * (1 - Math.pow(1 - t, 3));
+      g2.strokeStyle = `rgba(${z.barva},${0.7 * (1 - t)})`;
+      g2.lineWidth = 2.5 * (1 - t) + 0.5;
+      g2.beginPath(); g2.arc(o[0], o[1], r, 0, Math.PI * 2); g2.stroke();
+      const gr = g2.createRadialGradient(o[0], o[1], 0, o[0], o[1], 90);
+      gr.addColorStop(0, `rgba(255,255,255,${0.5 * (1 - t)})`);
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g2.fillStyle = gr;
+      g2.beginPath(); g2.arc(o[0], o[1], 90, 0, Math.PI * 2); g2.fill();
+    }
+    g2.globalCompositeOperation = 'source-over';
+  }
+
+  function prehraj() {
+    if (S.hraje) { zastav(); return; }
+    S.hraje = true;
+    if (S.Z >= 118) { zrusKometu(); vyberPrvek(1); dalsiKrok = performance.now() + 1400; }
+    else dalsiKrok = performance.now();
+    jednoduchyUI(prvek());
+  }
+  function zastav() {
+    if (!S.hraje) return;
+    S.hraje = false;
+    jednoduchyUI(prvek());
+  }
+  $('#jPlay').addEventListener('click', prehraj);
+  $('#jPrev').addEventListener('click', () => { zastav(); krok(-1); });
+  $('#jNext').addEventListener('click', () => { zastav(); krok(1); });
+
+  function nastavLab(lab, zHashe) {
+    zastav();
+    zrusKometu();
+    S.lab = lab;
+    document.body.classList.toggle('jedn', !lab);
+    if (!lab) {
+      const o = posledniElektron(prvek());
+      S.vyber = { typ: 'orbitaly', orbs: [{ n: o.n, l: o.l, code: o.code }] };
+    } else if (!zHashe) {
+      S.vyber = { typ: 'orbitaly', orbs: S.vyber.orbs ? S.vyber.orbs : [valencni(prvek())] };
+    }
+    umistiDock();
+    resize();
+    prestav(true);
+    vykresliUI();
+    zapisHash();
+  }
+  $('#jLab').addEventListener('click', () => nastavLab(true));
+  $('#btnJedn').addEventListener('click', () => nastavLab(false));
+
   /* ---------------- start ---------------- */
   postavTabulku();
-  umistiDock();
+  postavMiniTabulku();
   if (!ctiHash()) {
     S.Z = 26;
-    S.vyber = { typ: 'orbitaly', orbs: [{ n: 3, l: 2, code: 6 }] };
+    S.lab = false;
+    const o = posledniElektron(prvek());
+    S.vyber = { typ: 'orbitaly', orbs: [{ n: o.n, l: o.l, code: o.code }] };
     S.auto = true;
   }
+  document.body.classList.toggle('jedn', !S.lab);
+  umistiDock();
   $('#diagHint').innerHTML = vychoziHint();
   resize();
   prestav(true);
@@ -1183,5 +1430,5 @@
   if (R) requestAnimationFrame(smycka);
 
   // pro ladění a snímky
-  window.Orbitarium = { S, scena, cam, vyberPrvek, vyberOrbitaly, vyberAtom, nastavRezim, nastavRez, invalidate };
+  window.Orbitarium = { S, scena, cam, vyberPrvek, vyberOrbitaly, vyberAtom, nastavRezim, nastavRez, invalidate, nastavLab, krok, prehraj, zastav };
 })();

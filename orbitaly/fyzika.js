@@ -179,6 +179,7 @@
         A = c; B = volby.faze ? ztmav(c, 0.42) : c;
       }
       if (!volby.faze && !vice) { A = [0.62, 0.86, 1.0]; B = A; }
+      if (volby.barvy) { A = volby.barvy[0]; B = volby.barvy[1]; }
       const ri = mapa.get(o.n + ',' + o.l);
       komponenty.push({ row: ri, rmax: radky[ri].rmax, ang: o.code, amp: 1 / MAX_Y[o.code], colA: A, colB: B, w: 1 });
     });
@@ -384,7 +385,16 @@
     return new Float32Array(out);
   }
 
+  // barvy oblaku podle typu podslupky (kladná / záporná fáze)
+  const BARVA_L = [
+    [[1.00, 0.74, 0.36], [1.00, 0.46, 0.30]],
+    [[1.00, 0.42, 0.62], [0.80, 0.45, 1.00]],
+    [[0.42, 0.68, 1.00], [0.36, 0.95, 0.92]],
+    [[0.74, 0.56, 1.00], [1.00, 0.55, 0.88]],
+  ];
+
   global.Fyzika = {
+    BARVA_L,
     A0_PM, TW, MAX_Y, FAZE_PLUS, FAZE_MINUS, PALETA, BARVA_SLUPKY,
     realY, radialR, zMeritko, radialInfo, sadaOrbitalu, sadaAtomu,
     pole, rozdeleniHodnot, prahPro, generujBody,

@@ -93,6 +93,8 @@
     } catch (e) { /* nic */ }
   };
 
+  /** Háčky pro přednášky (prednasky.js). */
+  const API = { davka: false, cekaPrestav: false, drz: false, lecH: 0, klavesa: null, rScene: 1, mocnina: 1 };
   const prvek = () => P.PRVKY[S.Z - 1];
   const nmaxPrvku = (p) => p.konf.podslupky.reduce((a, s) => Math.max(a, s.n), 1);
   const orbDef = (l, code) => P.ORBITALY[l].find((o) => o.code === code);
@@ -183,6 +185,7 @@
   }
 
   function prestav(okamzite) {
+    if (API.davka) { API.cekaPrestav = true; return; }
     const f = fyzVyber();
     const zobr = S.zobr[f.typ];
     const volby = { velicina: zobr.velicina, faze: S.faze };
@@ -365,7 +368,7 @@
       if (resetAnim.t >= 1) resetAnim = null;
       pohyb = true;
     }
-    if ((S.rotace || !S.lab) && !ptrs.size && now - posledniInterakce > 3500) {
+    if ((S.rotace || !S.lab) && !API.drz && !ptrs.size && now - posledniInterakce > 3500) {
       cam.yaw += dt * (S.lab ? 0.16 : 0.22);
       pohyb = true;
     }
@@ -403,6 +406,7 @@
       const W = canvas.width, H = canvas.height;
       const sk = pohyb ? skala : Math.min(1, Math.sqrt(2.6e6 / (W * H)));
       const st = stavSnimku();
+      API.rScene = st.rScene; API.mocnina = st.mocnina;
       const zb = S.zobr[S.vyber.typ];
       const atomovy = S.vyber.typ === 'atom';
       const yaw = cam.yaw;
@@ -535,7 +539,7 @@
         const yt = $('#jedn .j-top').getBoundingClientRect().bottom - st.top;
         const yb = $('#jedn .j-bottom').getBoundingClientRect().top - st.top;
         const H = Math.max(1, st.height);
-        vidnoCil = Math.max(0.25, (yb - yt) / H);
+        vidnoCil = Math.max(0.2, (yb - yt) / H);
         shiftCil = 1 - (yt + yb) / H;
       });
       return;
@@ -545,7 +549,8 @@
     $('#toggleLab').textContent = S.tabulka ? 'Skrýt tabulku' : 'Tabulka prvků';
     if (mq.matches) {
       $('#stage').style.setProperty('--dock-h', '0px');
-      shiftCil = 0; vidnoCil = 1;
+      const k = API.lecH / Math.max(1, $('#stage').getBoundingClientRect().height);
+      shiftCil = k; vidnoCil = 1 - k;
       return;
     }
     // výška tabulky podle šířky scény
@@ -557,7 +562,7 @@
       const h = S.tabulka ? dock.querySelector('.dock-head').offsetHeight + ptable.scrollHeight : dock.querySelector('.dock-head').offsetHeight;
       $('#stage').style.setProperty('--dock-h', (h + 12) + 'px');
       // posunout atom nahoru, aby nebyl schovaný za tabulkou, a zmenšit ho do volné plochy
-      const kryto = (h + 12) / Math.max(1, st.height);
+      const kryto = (h + 12 + API.lecH) / Math.max(1, st.height);
       shiftCil = kryto;
       vidnoCil = 1 - kryto;
     });
@@ -933,7 +938,7 @@
         : '';
     } else {
       const set = scena.cur && scena.cur.sada;
-      h = f.orbs.map((o, i) => `<span style="color:${rgb(set.komponenty[i].colA)}"><i style="background:currentColor"></i><b style="color:var(--muted);font-weight:400">${orbHtml(o)}</b></span>`).join('');
+      h = f.orbs.map((o, i) => `<span style="color:${rgb(set && set.komponenty[i] ? set.komponenty[i].colA : F.FAZE_PLUS)}"><i style="background:currentColor"></i><b style="color:var(--muted);font-weight:400">${orbHtml(o)}</b></span>`).join('');
     }
     $('#legend').innerHTML = h;
   }
@@ -990,7 +995,7 @@
         const ri = F.radialInfo(o.n, o.l, Zr);
         xmax = Math.max(xmax, ri.r99 * 1.12);
         const set = scena.cur && scena.cur.sada;
-        const barva = f.orbs.length === 1 ? F.FAZE_PLUS : (set ? set.komponenty[i].colA : F.FAZE_PLUS);
+        const barva = f.orbs.length === 1 ? F.FAZE_PLUS : (set && set.komponenty[i] ? set.komponenty[i].colA : F.FAZE_PLUS);
         vybrane.set(k, true);
         krivky.push({ n: o.n, l: o.l, Zr, w: 1, barva, hlavni: true, nazev: o.n + LZ[o.l], uzly: ri.uzly });
       });
@@ -1205,6 +1210,7 @@
     const t = e.target;
     if (t && (t.tagName === 'INPUT' && t.type !== 'checkbox' && t.type !== 'range' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (API.klavesa && API.klavesa(e)) return;
     const k = e.key;
     if (t && t.type === 'range' && (k.startsWith('Arrow'))) return;
     if (!S.lab) {
@@ -1430,5 +1436,22 @@
   if (R) requestAnimationFrame(smycka);
 
   // pro ladění a snímky
-  window.Orbitarium = { S, scena, cam, vyberPrvek, vyberOrbitaly, vyberAtom, nastavRezim, nastavRez, invalidate, nastavLab, krok, prehraj, zastav };
+  Object.assign(API, {
+    S, cam, VYCHOZI_CAM, R, P, F,
+    prestav, vykresliUI, invalidate, nastavLab, vyberPrvek, zrusKometu, zastav, prehraj, uloz, aktualizujDock,
+    posledniElektron, zrusFx: () => { zablesky.length = 0; }, kometaLeti: () => !!kometa,
+    promitni: (p) => (R ? R.promitni(p, cssW, cssH) : null),
+    stage: () => ({ w: cssW, h: cssH }),
+    rPeakPm: (Z, n, l) => {
+      const p = P.PRVKY[Z - 1];
+      const Zeff = P.efektivniNaboj(p.Z, p.konf, n, l);
+      return F.radialInfo(n, l, F.zMeritko(n, l, Zeff)).rPeak * F.A0_PM;
+    },
+    uzlyPm: (Z, n, l) => {
+      const p = P.PRVKY[Z - 1];
+      const Zeff = P.efektivniNaboj(p.Z, p.konf, n, l);
+      return F.radialInfo(n, l, F.zMeritko(n, l, Zeff)).uzly.map((r) => r * F.A0_PM);
+    },
+  });
+  window.Orbitarium = { S, scena, cam, vyberPrvek, vyberOrbitaly, vyberAtom, nastavRezim, nastavRez, invalidate, nastavLab, krok, prehraj, zastav, api: API };
 })();

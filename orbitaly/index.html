@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0e">
+<title>Orbitárium – 3D orbitaly prvků</title>
+<meta name="description" content="Interaktivní 3D atomové orbitaly všech prvků periodické soustavy.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d0d11'/%3E%3Cellipse cx='32' cy='18' rx='9' ry='13' fill='%23f2a54a'/%3E%3Cellipse cx='32' cy='46' rx='9' ry='13' fill='%234aa8f2'/%3E%3Cellipse cx='32' cy='32' rx='20' ry='5' fill='none' stroke='%23ede6d8' stroke-width='2.5' opacity='.8'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0b0b0e;
+    --panel: #111116;
+    --panel-2: #17171d;
+    --panel-3: #1e1e26;
+    --line: rgba(237, 226, 206, 0.09);
+    --line-2: rgba(237, 226, 206, 0.16);
+    --ink: #efe8da;
+    --muted: #a39b8b;
+    --dim: #6f695e;
+    --plus: #f2a54a;
+    --minus: #4aa8f2;
+    --b-s: #e8785c;
+    --b-p: #e0bd57;
+    --b-d: #5dbba7;
+    --b-f: #a98de2;
+    --serif: "Fraunces", "Iowan Old Style", Georgia, serif;
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --side: 408px;
+    --bx: 18px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+  body { overflow: hidden; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  sub, sup { font-size: 0.72em; line-height: 0; }
+  [hidden] { display: none !important; }
+  ::selection { background: rgba(242, 165, 74, 0.35); }
+
+  #app { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); height: 100vh; height: 100dvh; }
+
+  /* ================= scéna ================= */
+  #stage { position: relative; overflow: hidden; background: #08080b; min-height: 0; }
+  #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+  #gl.drag { cursor: grabbing; }
+
+  #labels b { position: absolute; left: 0; top: 0; font: 500 12px var(--mono); pointer-events: none; transform: translate(-50%, -50%); text-shadow: 0 0 6px #000; will-change: transform; }
+  #labels b:nth-child(1) { color: #f27a70; }
+  #labels b:nth-child(2) { color: #8fdc8f; }
+  #labels b:nth-child(3) { color: #7fa9ff; }
+
+  #hud { position: absolute; left: 22px; top: 18px; pointer-events: none; max-width: min(560px, 70%); }
+  #hud .top { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
+  #hud .zpet { color: var(--muted); text-decoration: none; font-size: 12px; border: 1px solid var(--line-2); border-radius: 99px; padding: 3px 10px; transition: color .15s, border-color .15s; }
+  #hud .zpet:hover { color: var(--ink); border-color: var(--muted); }
+  #hud .brand { font-family: var(--serif); font-size: 15px; letter-spacing: 0.02em; color: var(--muted); }
+  #hud .brand b { color: var(--ink); font-weight: 600; }
+  #hudTitle { margin: 14px 0 0; font-family: var(--serif); font-weight: 600; font-size: clamp(30px, 4.4vw, 52px); line-height: 1.02; letter-spacing: -0.01em; text-shadow: 0 2px 24px rgba(0,0,0,.6); }
+  #hudTitle .hel { color: var(--muted); font-weight: 400; }
+  #hudSub { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; text-shadow: 0 1px 10px rgba(0,0,0,.8); }
+
+  #toolbar { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; align-items: center; }
+  .seg { display: inline-flex; background: rgba(17, 17, 22, 0.78); border: 1px solid var(--line-2); border-radius: 10px; padding: 3px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 7px; color: var(--muted); font-size: 13px; font-weight: 500; transition: background .15s, color .15s; white-space: nowrap; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.on { background: var(--ink); color: #121216; }
+  .seg.small button { padding: 4px 10px; font-size: 12px; }
+  .ico { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(17, 17, 22, 0.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--muted); transition: color .15s, border-color .15s, background .15s; }
+  .ico:hover { color: var(--ink); border-color: var(--muted); }
+  .ico.on { color: #121216; background: var(--ink); border-color: var(--ink); }
+  .ico svg { width: 18px; height: 18px; }
+
+  #legend { position: absolute; left: 22px; bottom: calc(var(--dock-h, 0px) + 18px); display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); pointer-events: none; transition: bottom .35s cubic-bezier(.2,.7,.2,1); max-width: 60%; }
+  #legend span { display: inline-flex; align-items: center; gap: 6px; }
+  #legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; box-shadow: 0 0 10px currentColor; }
+
+  #scalebar { position: absolute; right: 22px; bottom: calc(var(--dock-h, 0px) + 18px); display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font: 500 11.5px var(--mono); color: var(--muted); pointer-events: none; transition: bottom .35s cubic-bezier(.2,.7,.2,1), opacity .3s; }
+  #scalebar i { display: block; height: 6px; border: 1.5px solid var(--muted); border-top: 0; }
+
+  #status { position: absolute; left: 50%; bottom: calc(var(--dock-h, 0px) + 18px); transform: translateX(-50%); font-size: 11.5px; color: var(--dim); pointer-events: none; white-space: nowrap; transition: bottom .35s cubic-bezier(.2,.7,.2,1), opacity .5s; }
+
+  #nogl { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 30px; color: var(--muted); }
+
+  /* ================= periodická tabulka ================= */
+  #dock { position: absolute; left: 12px; right: 12px; bottom: 12px; background: rgba(14, 14, 18, 0.86); border: 1px solid var(--line-2); border-radius: 16px; backdrop-filter: blur(14px) saturate(120%); -webkit-backdrop-filter: blur(14px) saturate(120%); box-shadow: 0 18px 50px rgba(0,0,0,.45); overflow: hidden; }
+  .dock-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; }
+  .dock-head .nav { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line-2); background: transparent; color: var(--muted); display: grid; place-items: center; font-size: 15px; }
+  .dock-head .nav:hover { color: var(--ink); border-color: var(--muted); }
+  .dock-head .cur { font-family: var(--serif); font-size: 17px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dock-head .cur b { font-weight: 600; }
+  .dock-head .cur span { color: var(--muted); font-family: var(--sans); font-size: 13px; margin-left: 6px; }
+  .dock-head .grow { flex: 1; }
+  .search { position: relative; }
+  .search input { width: 190px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 10px 6px 30px; font-size: 13px; outline: none; transition: border-color .15s; }
+  .search input:focus { border-color: var(--plus); }
+  .search svg { position: absolute; left: 9px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); color: var(--dim); }
+  .toggle-table { border: 1px solid var(--line-2); background: transparent; border-radius: 8px; padding: 5px 10px; color: var(--muted); font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
+  .toggle-table:hover { color: var(--ink); border-color: var(--muted); }
+  .toggle-table svg { width: 12px; height: 12px; transition: transform .3s; }
+  #dock.collapsed .toggle-table svg { transform: rotate(180deg); }
+  .dock-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .35s cubic-bezier(.2,.7,.2,1); }
+  #dock.collapsed .dock-body { grid-template-rows: 0fr; }
+  .dock-body > div { overflow: hidden; }
+  #ptable { display: grid; grid-template-columns: repeat(18, minmax(0, 1fr)); grid-template-rows: repeat(7, var(--cell-h, 34px)) 10px repeat(2, var(--cell-h, 34px)); gap: 3px; padding: 2px 12px 12px; }
+  .cell { position: relative; border: 1px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--bc) 13%, #121217); color: var(--ink); padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; transition: background .12s, transform .12s, border-color .12s, opacity .2s; min-width: 0; }
+  .cell .zz { position: absolute; left: 4px; top: 3px; font: 400 8.5px var(--mono); color: color-mix(in srgb, var(--bc) 70%, #fff 0%); opacity: .85; }
+  .cell .ss { font-family: var(--sans); font-weight: 600; font-size: 14px; letter-spacing: -0.01em; margin-top: 4px; }
+  .cell .bar { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--bc); opacity: .55; }
+  .cell:hover { background: color-mix(in srgb, var(--bc) 30%, #15151a); transform: translateY(-1px); }
+  .cell.sel { border-color: var(--ink); background: color-mix(in srgb, var(--bc) 42%, #17171c); box-shadow: 0 0 0 1px var(--ink), 0 0 18px color-mix(in srgb, var(--bc) 50%, transparent); }
+  .cell.dim { opacity: .18; }
+  .cell[data-b="s"] { --bc: var(--b-s); }
+  .cell[data-b="p"] { --bc: var(--b-p); }
+  .cell[data-b="d"] { --bc: var(--b-d); }
+  .cell[data-b="f"] { --bc: var(--b-f); }
+  .ptlabel { font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: flex-end; padding-right: 4px; white-space: nowrap; }
+  .ptkey { grid-column: 3 / 13; grid-row: 1 / 3; display: flex; align-items: flex-start; gap: 14px; padding: 4px 8px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; align-content: flex-start; }
+  .ptkey span { display: inline-flex; align-items: center; gap: 6px; }
+  .ptkey i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .ptkey .k-hint { width: 100%; color: var(--dim); font-size: 11px; }
+
+  #tip { position: fixed; z-index: 50; pointer-events: none; background: #f4ede0; color: #17171c; border-radius: 9px; padding: 8px 11px; font-size: 12.5px; box-shadow: 0 10px 30px rgba(0,0,0,.4); opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s; max-width: 280px; }
+  #tip.on { opacity: 1; transform: none; }
+  #tip b { font-family: var(--serif); font-size: 15px; }
+  #tip .m { font-family: var(--mono); font-size: 11.5px; color: #4b463d; margin-top: 2px; }
+
+  /* ================= panel ================= */
+  #panel { overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #2b2b33 transparent; }
+  .card { padding: 18px 20px; border-bottom: 1px solid var(--line); }
+  .card h2 { margin: 0; font-family: var(--sans); font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .card > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+
+  /* karta prvku */
+  .el { display: grid; grid-template-columns: 92px 1fr; gap: 16px; align-items: start; }
+  .el-tile { --bc: var(--b-d); position: relative; aspect-ratio: 1; border-radius: 14px; background: linear-gradient(150deg, color-mix(in srgb, var(--bc) 38%, #1a1a20), color-mix(in srgb, var(--bc) 12%, #121216)); border: 1px solid color-mix(in srgb, var(--bc) 55%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: 0 10px 30px color-mix(in srgb, var(--bc) 18%, transparent); }
+  .el-tile .z { position: absolute; left: 9px; top: 7px; font: 500 12px var(--mono); color: color-mix(in srgb, var(--bc) 60%, #fff); }
+  .el-tile .sym { font-family: var(--serif); font-weight: 600; font-size: 40px; line-height: 1; margin-top: 6px; }
+  .el-tile .bl { position: absolute; right: 8px; bottom: 6px; font: 500 10.5px var(--mono); color: color-mix(in srgb, var(--bc) 60%, #fff); }
+  .el-name { font-family: var(--serif); font-size: 26px; font-weight: 600; line-height: 1.05; margin: 2px 0 6px; }
+  .el-conf { font-family: var(--mono); font-size: 15px; color: var(--ink); }
+  .el-conf .core { color: var(--muted); }
+  .el-full { font-family: var(--mono); font-size: 11.5px; color: var(--dim); margin-top: 6px; line-height: 1.6; word-spacing: 2px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--muted); }
+  .tag.warn { border-color: rgba(242, 165, 74, .5); color: var(--plus); }
+  .vyj { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); padding: 9px 11px; border-left: 2px solid var(--plus); background: rgba(242, 165, 74, 0.06); border-radius: 0 8px 8px 0; }
+
+  /* orbitalový diagram */
+  .diag { display: grid; grid-template-columns: 30px auto auto auto auto; column-gap: 9px; row-gap: 7px; justify-content: start; align-items: end; }
+  .diag .hd { font: 500 11px var(--mono); color: var(--dim); text-align: left; padding-left: 1px; }
+  .diag .nn { font: 500 11px var(--mono); color: var(--dim); align-self: center; line-height: 1.15; }
+  .diag .nn i { font-style: normal; color: var(--muted); }
+  .sub { display: flex; flex-direction: column; gap: 3px; }
+  .sub-lab { border: 0; background: none; padding: 0; text-align: left; font: 500 11px var(--mono); color: var(--muted); line-height: 1; white-space: nowrap; }
+  .sub-lab:hover { color: var(--ink); }
+  .sub-lab.on { color: var(--plus); }
+  .sub.empty .sub-lab { color: var(--dim); }
+  .boxes { display: flex; gap: 1px; }
+  .box { width: var(--bx); height: calc(var(--bx) + 4px); border: 1px solid var(--line-2); background: var(--panel-2); border-radius: 3px; padding: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: var(--ink); transition: background .12s, border-color .12s, transform .12s; }
+  .box span { margin: 0 -1.5px; }
+  .box:hover { border-color: var(--muted); background: var(--panel-3); transform: translateY(-1px); }
+  .sub.empty .box { background: transparent; border-style: dashed; border-color: rgba(237,226,206,.12); }
+  .box.on { border-color: var(--plus); background: rgba(242, 165, 74, 0.18); box-shadow: 0 0 0 1px var(--plus); }
+  .box[data-l="0"].on, .box.on { color: #fff; }
+  .box .dn { color: var(--minus); }
+  .box .up { color: var(--plus); }
+  .diag-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  .explorer { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .explorer select { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 7px; padding: 3px 6px; font-size: 12px; font-family: var(--mono); }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+  .check input { accent-color: var(--plus); }
+  .hintline { margin: 10px 0 0; min-height: 18px; font-size: 12px; color: var(--dim); }
+  .hintline b { color: var(--ink); font-weight: 500; }
+
+  /* informace o orbitalu */
+  .oi-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .oi-title h3 { margin: 0; font-family: var(--serif); font-size: 34px; font-weight: 600; line-height: 1; }
+  .oi-title .occ { font-size: 13px; color: var(--muted); }
+  .oi-title .occ b { color: var(--ink); font-weight: 500; }
+  .oi-desc { margin: 10px 0 14px; color: var(--muted); font-size: 13.5px; }
+  .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 0; }
+  .facts div { background: var(--panel); padding: 9px 11px; min-width: 0; }
+  .facts div.w { grid-column: span 2; }
+  .facts dt { font-size: 10.5px; color: var(--dim); letter-spacing: 0.06em; text-transform: uppercase; }
+  .facts dd { margin: 3px 0 0; font-family: var(--mono); font-size: 13.5px; color: var(--ink); }
+  .facts dd small { color: var(--muted); font-family: var(--sans); font-size: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 12.5px; }
+  .chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .shells { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 4px; }
+  .shells div { text-align: center; background: var(--panel-2); border-radius: 8px; padding: 7px 0 6px; border-top: 2px solid var(--sc); }
+  .shells b { display: block; font-family: var(--serif); font-size: 18px; font-weight: 600; }
+  .shells span { font: 500 10.5px var(--mono); color: var(--muted); }
+
+  /* graf */
+  #plotWrap { position: relative; }
+  #plot { width: 100%; height: 190px; display: block; }
+  .cap { margin: 8px 0 0; font-size: 12px; color: var(--dim); }
+
+  /* nastavení */
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+  .row + .row { border-top: 1px dashed var(--line); }
+  .row label, .row .lab { font-size: 13px; color: var(--ink); }
+  .row .lab small, .row label small { display: block; color: var(--dim); font-size: 11.5px; }
+  .row .val { font: 500 12px var(--mono); color: var(--muted); min-width: 44px; text-align: right; }
+  .slider { display: flex; align-items: center; gap: 10px; flex: 0 0 52%; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; background: transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height: 3px; background: var(--panel-3); border-radius: 3px; }
+  input[type=range]::-moz-range-track { height: 3px; background: var(--panel-3); border-radius: 3px; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--ink); margin-top: -5.5px; border: 0; }
+  input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 0; }
+  .sw { position: relative; width: 34px; height: 20px; flex: none; }
+  .sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .sw span { position: absolute; inset: 0; border-radius: 99px; background: var(--panel-3); border: 1px solid var(--line-2); transition: background .15s; pointer-events: none; }
+  .sw span::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .18s, background .18s; }
+  .sw input:checked + span { background: var(--plus); border-color: var(--plus); }
+  .sw input:checked + span::after { transform: translateX(14px); background: #1a1306; }
+  .sw input:focus-visible + span { outline: 2px solid var(--minus); outline-offset: 2px; }
+  .grp { margin-top: 14px; }
+  .grp > h4 { margin: 0 0 2px; font-size: 11px; font-weight: 500; color: var(--dim); }
+  .modeonly { display: none; }
+  body[data-rezim="0"] .m0, body[data-rezim="1"] .m1, body[data-rezim="2"] .m2 { display: flex; }
+
+  .about { color: var(--muted); font-size: 12.5px; }
+  .about p { margin: 0 0 10px; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin-top: 10px; }
+  .keys kbd { justify-self: start; }
+  kbd { font: 500 11px var(--mono); background: var(--panel-2); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--ink); white-space: nowrap; }
+
+  /* ================= úzké obrazovky ================= */
+  @media (max-width: 1180px) { :root { --side: 372px; } .search input { width: 140px; } }
+  @media (max-width: 900px) {
+    body { overflow: auto; }
+    #app { display: block; height: auto; }
+    #stage { position: sticky; top: 0; height: 54vh; height: 54svh; z-index: 5; border-bottom: 1px solid var(--line); }
+    #panel { border-left: 0; overflow: visible; }
+    #hud { left: 14px; top: 12px; max-width: calc(100% - 28px); }
+    #hudTitle { margin-top: 8px; font-size: 30px; }
+    #hudSub { font-size: 12px; }
+    #toolbar { left: 12px; right: auto; top: auto; bottom: 12px; }
+    #legend { left: 14px; bottom: 62px; max-width: 60%; }
+    #scalebar { right: 14px; bottom: 62px; }
+    #hud .brand span { display: none; }
+    .keys { display: none; }
+    #status { display: none; }
+    #dock { position: static; border-radius: 0; border: 0; border-bottom: 1px solid var(--line); background: var(--panel); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .dock-head { padding: 12px 12px 8px; flex-wrap: wrap; }
+    .search { order: 5; width: 100%; }
+    .search input { width: 100%; }
+    #ptable { gap: 2px; padding: 4px 8px 12px; --cell-h: 28px; }
+    .cell .ss { font-size: 11px; margin-top: 3px; }
+    .cell .zz { display: none; }
+    .ptkey { font-size: 10px; gap: 6px 10px; }
+    .ptkey .k-hint { display: none; }
+    .card { padding: 16px 14px; }
+  }
+  @media (max-width: 420px) { :root { --bx: 16px; } .diag { column-gap: 6px; } .cell .ss { font-size: 9.5px; } #ptable { --cell-h: 24px; } }
+</style>
+</head>
+<body data-rezim="0">
+<div id="app">
+  <section id="stage">
+    <canvas id="gl" tabindex="0" aria-label="3D zobrazení orbitalu"></canvas>
+    <div id="labels"><b>x</b><b>y</b><b>z</b></div>
+
+    <div id="hud">
+      <div class="top">
+        <a class="zpet" href="../index.html">← zpět</a>
+        <div class="brand"><b>Orbitárium</b><span> · atomové orbitaly ve 3D</span></div>
+      </div>
+      <h1 id="hudTitle"></h1>
+      <p id="hudSub"></p>
+    </div>
+
+    <div id="toolbar">
+      <div class="seg" id="segRezim" role="group" aria-label="Způsob zobrazení">
+        <button data-v="0" title="Oblak hustoty pravděpodobnosti (1)">Oblak</button>
+        <button data-v="1" title="Izoplocha s daným obsahem pravděpodobnosti (2)">Plocha</button>
+        <button data-v="2" title="Body – kde by se elektron nacházel při měření (3)">Body</button>
+      </div>
+      <button class="ico" id="btnRez" title="Řez – nahlédnout dovnitř (C)" aria-label="Řez">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z" opacity=".55"/></svg>
+      </button>
+      <button class="ico" id="btnRot" title="Automatické otáčení (R)" aria-label="Otáčení">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4.5h-4.5"/></svg>
+      </button>
+      <button class="ico" id="btnReset" title="Výchozí pohled (dvojklik)" aria-label="Výchozí pohled">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+
+    <div id="legend"></div>
+    <div id="scalebar"><span></span><i></i></div>
+    <div id="status">táhni = otáčení · kolečko = přiblížení · ← → prvky · ↑ ↓ orbitaly</div>
+
+    <div id="dock">
+      <div class="dock-head">
+        <button class="nav" id="prevEl" title="Předchozí prvek (←)" aria-label="Předchozí prvek">‹</button>
+        <div class="cur" id="dockCur"></div>
+        <button class="nav" id="nextEl" title="Další prvek (→)" aria-label="Další prvek">›</button>
+        <div class="grow"></div>
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+          <input id="hledat" type="search" placeholder="Hledat prvek (Fe, zlato, 79)" autocomplete="off" spellcheck="false">
+        </div>
+        <button class="toggle-table" id="toggleTable" title="Skrýt / zobrazit tabulku (T)">
+          <span id="toggleLab">Skrýt tabulku</span>
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>
+        </button>
+      </div>
+      <div class="dock-body"><div><div id="ptable"></div></div></div>
+    </div>
+
+    <div id="nogl" hidden>
+      <div>
+        <p style="font-family:var(--serif);font-size:22px;color:var(--ink);margin:0 0 8px">Prohlížeč nepodporuje WebGL2</p>
+        <p style="margin:0">Orbitaly se počítají v grafické kartě. Zkus aktuální Chrome, Firefox nebo Safari.</p>
+      </div>
+    </div>
+  </section>
+
+  <aside id="panel">
+    <section class="card" id="prvekCard"></section>
+
+    <section class="card">
+      <header>
+        <h2>Elektronová konfigurace</h2>
+        <div class="seg small" id="segVyber" role="group" aria-label="Co zobrazit">
+          <button data-v="orbitaly" title="Jednotlivé orbitaly">Orbitaly</button>
+          <button data-v="atom" title="Všechny elektrony atomu najednou (A)">Celý atom</button>
+        </div>
+      </header>
+      <div class="diag" id="diagram"></div>
+      <p class="hintline" id="diagHint"></p>
+      <div class="diag-foot">
+        <div class="explorer" title="Libovolný orbital, i neobsazený">
+          Libovolný:
+          <select id="exN" aria-label="n"></select>
+          <select id="exL" aria-label="l"></select>
+          <select id="exM" aria-label="orbital"></select>
+        </div>
+        <label class="check" title="Klikání na políčka přidává orbitaly do výběru (jinak Shift + klik)"><input type="checkbox" id="multi"> více najednou</label>
+      </div>
+    </section>
+
+    <section class="card" id="infoCard"></section>
+
+    <section class="card">
+      <header><h2>Radiální rozdělení</h2><span class="cap" id="plotUnit" style="margin:0"></span></header>
+      <div id="plotWrap"><canvas id="plot"></canvas></div>
+      <p class="cap" id="plotCap"></p>
+    </section>
+
+    <section class="card" id="nastaveni">
+      <header><h2>Zobrazení</h2></header>
+
+      <div class="row modeonly m1">
+        <div class="lab">Obsah plochy<small>uzavírá tolik % pravděpodobnosti</small></div>
+        <div class="slider"><input type="range" id="podil" min="30" max="99" step="1" value="90"><span class="val" id="podilVal">90 %</span></div>
+      </div>
+      <div class="row modeonly m1">
+        <label for="sklo">Průsvitná plocha<small>uvidíš i vnitřní laloky a uzly</small></label>
+        <span class="sw"><input type="checkbox" id="sklo"><span></span></span>
+      </div>
+      <div class="row modeonly m0">
+        <div class="lab">Dosah oblaku<small>kolik řádů hustoty je ještě vidět</small></div>
+        <div class="slider"><input type="range" id="rozsah" min="1.2" max="7" step="0.1" value="3.2"><span class="val" id="rozsahVal">10³</span></div>
+      </div>
+      <div class="row modeonly m0">
+        <div class="lab">Jas</div>
+        <div class="slider"><input type="range" id="jas" min="0.3" max="3" step="0.05" value="1"><span class="val" id="jasVal">1,0×</span></div>
+      </div>
+      <div class="row modeonly m2">
+        <div class="lab">Počet bodů</div>
+        <div class="slider"><input type="range" id="pocet" min="5000" max="200000" step="5000" value="60000"><span class="val" id="pocetVal">60 k</span></div>
+      </div>
+      <div class="row modeonly m2">
+        <div class="lab">Velikost bodů</div>
+        <div class="slider"><input type="range" id="velikost" min="0.4" max="3" step="0.1" value="1"><span class="val" id="velikostVal">1,0×</span></div>
+      </div>
+
+      <div class="row">
+        <div class="lab">Řez</div>
+        <div class="seg small" id="segRez"><button data-v="0">Žádný</button><button data-v="1">Výsek</button><button data-v="2">Polovina</button></div>
+      </div>
+      <div class="row">
+        <div class="lab">Veličina<small id="velicinaHint"></small></div>
+        <div class="seg small" id="segVelicina"><button data-v="rho" title="hustota pravděpodobnosti">|ψ|²</button><button data-v="r2rho" title="radiálně vážená hustota – zvýrazní slupky">r²|ψ|²</button></div>
+      </div>
+      <div class="row">
+        <label for="jadro">Zvětšit okolí jádra<small>nelineární měřítko – ukáže vnitřní slupky</small></label>
+        <span class="sw"><input type="checkbox" id="jadro"><span></span></span>
+      </div>
+      <div class="row">
+        <label for="pevne">Pevné měřítko<small>při přepínání prvků uvidíš, jak se orbital zmenšuje</small></label>
+        <span class="sw"><input type="checkbox" id="pevne"><span></span></span>
+      </div>
+      <div class="row">
+        <label for="faze">Barvy fází<small>znaménko vlnové funkce ψ</small></label>
+        <span class="sw"><input type="checkbox" id="faze" checked><span></span></span>
+      </div>
+      <div class="row">
+        <label for="osy">Osy x, y, z</label>
+        <span class="sw"><input type="checkbox" id="osy" checked><span></span></span>
+      </div>
+    </section>
+
+    <section class="card about">
+      <header><h2>Jak to funguje</h2></header>
+      <p>Každý pixel vyšle paprsek, který prochází atomem a v každém kroku počítá přímo vlnovou funkci ψ<sub>nlm</sub> = R<sub>nl</sub>(r)·Y<sub>lm</sub>(θ,&nbsp;φ). Nejsou to předkreslené modely, takže tvar, uzly i velikost odpovídají výpočtu.</p>
+      <p>Tvary jsou přesné vodíkové orbitaly s reálnými kulovými funkcemi. Pro víceelektronové atomy se velikost škáluje efektivním nábojem jádra podle <em>Slaterových pravidel</em>. Je to jednoduchý, ale poctivý model; přesné výpočty (Hartree–Fock) dávají podobné tvary s trochu jinými poloměry.</p>
+      <p>Konfigurace vycházejí z výstavbového principu včetně známých výjimek (Cr, Cu, Pd, Gd, Pt, Au, U…). U prvků od Z = 104 jde o teoretické předpovědi.</p>
+      <div class="keys">
+        <kbd>← →</kbd><span>předchozí / další prvek</span>
+        <kbd>↑ ↓</kbd><span>předchozí / další orbital</span>
+        <kbd>A</kbd><span>celý atom</span>
+        <kbd>1 2 3</kbd><span>oblak / plocha / body</span>
+        <kbd>C</kbd><span>řez</span>
+        <kbd>R</kbd><span>otáčení</span>
+        <kbd>T</kbd><span>tabulka</span>
+        <kbd>Shift + klik</kbd><span>přidat orbital do výběru</span>
+      </div>
+    </section>
+  </aside>
+</div>
+<div id="tip"></div>
+
+<script src="prvky.js"></script>
+<script src="fyzika.js"></script>
+<script src="render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

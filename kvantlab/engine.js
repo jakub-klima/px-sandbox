@@ -69,6 +69,7 @@
       this.F = KL.F_TH;
       this.bounds = null;
       this.lepWallAbsorb = true;
+      this.transposed = false;
       this.stats = { photons: 0, electrons: 0, positrons: 0, placed: 0 };
       this.pairHits = new Map();
       this.textBudget = 0;
@@ -77,6 +78,54 @@
       this.lorentzSeen = false;
     }
     b() { return this.bounds || this.view; }
+
+    // změna tvaru komory při zachování plochy (a tedy hustoty plynu) – komora se přizpůsobí displeji
+    reshape(aspect) {
+      const b = this.bounds;
+      if (!b) return false;
+      const w = b.x1 - b.x0, h = b.y1 - b.y0, A = w * h;
+      aspect = Math.max(0.45, Math.min(2.4, aspect));
+      if (Math.abs(Math.log(aspect / (w / h))) < 0.06) return false;
+      const nw = Math.sqrt(A * aspect), nh = A / nw;
+      const sx = nw / w, sy = nh / h;
+      const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+      const f = (o, kx = 'x', ky = 'y') => { o[kx] = cx + (o[kx] - cx) * sx; o[ky] = cy + (o[ky] - cy) * sy; };
+      for (const m of this.mat) f(m);
+      for (const p of this.ph) f(p);
+      for (const e of this.lep) {
+        f(e);
+        const tr = e.trail;
+        for (let i = 0; i + 1 < tr.length; i += 2) { tr[i] = cx + (tr[i] - cx) * sx; tr[i + 1] = cy + (tr[i + 1] - cy) * sy; }
+      }
+      for (const fx of this.fx) {
+        if (fx.x !== undefined) f(fx);
+        if (fx.x1 !== undefined) { f(fx, 'x1', 'y1'); f(fx, 'x2', 'y2'); }
+      }
+      this.bounds = { x0: cx - nw / 2, y0: cy - nh / 2, x1: cx + nw / 2, y1: cy + nh / 2 };
+      return true;
+    }
+    // prohození os x ↔ y (zrcadlení podle úhlopříčky): scéna na šířku se postaví na výšku,
+    // aby na telefonu vyplnila displej. Fyzika se tím nemění.
+    transpose() {
+      const sw = (o, a = 'x', b = 'y') => { const t = o[a]; o[a] = o[b]; o[b] = t; };
+      const swTrail = (tr) => { if (tr) for (let i = 0; i + 1 < tr.length; i += 2) { const t = tr[i]; tr[i] = tr[i + 1]; tr[i + 1] = t; } };
+      for (const m of this.mat) { sw(m); sw(m, 'vx', 'vy'); m.ang = Math.PI / 2 - m.ang; }
+      for (const p of this.ph) { sw(p); sw(p, 'dx', 'dy'); }
+      for (const e of this.lep) { sw(e); sw(e, 'dx', 'dy'); swTrail(e.trail); }
+      for (const f of this.fx) {
+        if (f.x !== undefined) sw(f);
+        if (f.x1 !== undefined) { sw(f, 'x1', 'y1'); sw(f, 'x2', 'y2'); }
+      }
+      if (this.bounds) { const b = this.bounds; this.bounds = { x0: b.y0, y0: b.x0, x1: b.y1, y1: b.x1 }; }
+      for (const p of this.plates) { sw(p); sw(p, 'w', 'h'); }
+      for (const d of this.detectors) {
+        if (d.shape === 'arc') { sw(d, 'cx', 'cy'); const a1 = d.a1; d.a1 = Math.PI / 2 - d.a2; d.a2 = Math.PI / 2 - a1; }
+        else { sw(d); sw(d, 'w', 'h'); }
+      }
+      for (const m of this.mirrors) { sw(m, 'x1', 'y1'); sw(m, 'x2', 'y2'); sw(m, 'nx', 'ny'); }
+      for (const em of this.emitters) if (em.transpose) em.transpose();
+      this.transposed = !this.transposed;
+    }
 
     // ------------------------------------------------------------ tvorba částic
     addMatter(sp, x, y, o = {}) {
@@ -536,7 +585,7 @@
           break;
         }
         if (p.dead) continue;
-        if (p.x < vw.x0 - 60 || p.x > vw.x1 + 60 || p.y < vw.y0 - 60 || p.y > vw.y1 + 60) {
+        if (p.x < vw.x0 - 260 || p.x > vw.x1 + 260 || p.y < vw.y0 - 260 || p.y > vw.y1 + 260) {
           p.dead = true;
           continue;
         }
@@ -800,7 +849,7 @@
         if (e.inside && !inside && this.lepWallAbsorb) { e.dead = true; this.emit('wall', { k: e.k, KE: e.KE }); continue; }
         if (inside) e.inside = true;
         const vw = this.view;
-        if (e.x < vw.x0 - 30 || e.x > vw.x1 + 30 || e.y < vw.y0 - 30 || e.y > vw.y1 + 30) { e.dead = true; continue; }
+        if (e.x < vw.x0 - 120 || e.x > vw.x1 + 120 || e.y < vw.y0 - 120 || e.y > vw.y1 + 120) { e.dead = true; continue; }
         // srážky s hmotou
         this.near(e.x, e.y, 30, (m) => {
           const s = SP[m.sp];

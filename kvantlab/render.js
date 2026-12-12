@@ -85,7 +85,7 @@
       if (I.fit) {
         // úzký displej: přiblížit přímo na komoru
         const f = I.fit;
-        this.zoom = Math.min(vw / (f.x1 - f.x0), vh / (f.y1 - f.y0), (vw / 1240) * 1.6);
+        this.zoom = Math.min(vw / (f.x1 - f.x0), vh / (f.y1 - f.y0), 2.2);
         this.cx = I.l + vw / 2 - ((f.x0 + f.x1) / 2) * this.zoom;
         this.cy = I.t + vh / 2 - ((f.y0 + f.y1) / 2) * this.zoom;
       } else {
@@ -536,9 +536,10 @@
         ctx.stroke();
         ctx.setLineDash([5 / z, 7 / z]);
         ctx.globalAlpha = 0.45;
+        const sd = ui.shotDir || { x: 1, y: 0 };
         ctx.beginPath();
-        ctx.moveTo(p.x - 190, p.y);
-        ctx.lineTo(p.x - r, p.y);
+        ctx.moveTo(p.x - sd.x * 190, p.y - sd.y * 190);
+        ctx.lineTo(p.x - sd.x * r, p.y - sd.y * r);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;

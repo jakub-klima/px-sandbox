@@ -392,6 +392,7 @@
   });
   M.push({
     id: 'polarni', ch: 1, icon: '🌌', title: 'Polární záře',
+    portrait: false,
     short: 'Elektrony ze Slunce rozsvítí kyslík a dusík vysoko nad Zemí.',
     brief: `<p>Elektrony slunečního větru vnikají do horní atmosféry a narážejí do atomů kyslíku a molekul dusíku:</p>
 <ul><li><b>zelená 557,7 nm</b> – kyslík z hladiny ¹S (žije v přírodě ~0,7 s)</li><li><b>červená 630,0 nm</b> – kyslík z hladiny ¹D (žije ~2 minuty!)</li><li><b>modrá 427,8 nm</b> – ionizovaný dusík N₂⁺</li></ul>
@@ -474,18 +475,23 @@
       gas(w, 'He', 44, w.bounds);
       gas(w, 'Ne', 20, w.bounds);
       ms.discharge = {
-        active: false, rate: 10,
+        active: false, rate: 10, tr: false,
+        transpose() { this.tr = !this.tr; },
         fire(w2) {
           // elektrony výboje letí podél trubice od katody, s energií pod ionizací helia
           const a = (R() - 0.5) * 0.5;
-          w2.fireLepton('e', -462, (R() - 0.5) * 70, Math.cos(a), Math.sin(a), 20.8 + R() * 2.4, 'discharge');
+          const x = -462, y = (R() - 0.5) * 70, dx = Math.cos(a), dy = Math.sin(a);
+          if (this.tr) w2.fireLepton('e', y, x, dy, dx, 20.8 + R() * 2.4, 'discharge');
+          else w2.fireLepton('e', x, y, dx, dy, 20.8 + R() * 2.4, 'discharge');
         },
         draw(ctx) {
           ctx.fillStyle = ms.discharge.active ? 'rgba(120,200,255,0.9)' : 'rgba(120,140,170,0.6)';
-          ctx.fillRect(-474, -30, 6, 60);
+          if (this.tr) ctx.fillRect(-30, -474, 60, 6);
+          else ctx.fillRect(-474, -30, 6, 60);
           ctx.font = '11px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('katoda', -471, 44 + 14);
+          if (this.tr) ctx.fillText('katoda', 0, -484);
+          else ctx.fillText('katoda', -471, 44 + 14);
         },
       };
       w.emitters.push(ms.discharge);
@@ -593,6 +599,7 @@
   });
   M.push({
     id: 'ozon', ch: 3, icon: '🛡', title: 'Ozonový štít',
+    portrait: false,
     short: 'Vytvoř ozonovou vrstvu dřív, než přijde UV-B bouře.',
     brief: `<p>Slunce posílá kromě viditelného světla i ultrafialové. Nejtvrdší <b>UV-C</b> rozštěpí molekulu O₂ na atomy, ty se přidají k dalším O₂ a vznikne <b>ozon O₃</b>.</p>
 <p>Ozon zase pohlcuje <b>UV-B</b> (280–315 nm), které by jinak poškozovalo DNA. Rozpadne se na O₂ + O – a ty se brzy spojí zpět. Ozon se tak nespotřebuje.</p>
@@ -648,6 +655,7 @@
   });
   M.push({
     id: 'freony', ch: 3, icon: '♻', title: 'Ozonová díra',
+    portrait: false,
     short: 'Jediný atom chloru jako katalyzátor ničí ozon.',
     brief: `<p>Freony jsou stabilní, ve stratosféře je ale UV rozbije a uvolní se <b>atom chloru</b>. Ten rozjede katalytický cyklus:</p>
 <p><b>Cl + O₃ → ClO + O₂</b><br><b>ClO + O → Cl + O₂</b></p>

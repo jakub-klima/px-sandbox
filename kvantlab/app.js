@@ -405,6 +405,14 @@
     if (app.history.length > 80) app.history.splice(0, app.history.length - 80);
   }
 
+  let buzzT = 0;
+  function buzz(ms) {
+    if (!save.sound || !navigator.vibrate || !isCompact()) return;
+    const now = performance.now();
+    if (now - buzzT < 250) return;
+    buzzT = now;
+    try { navigator.vibrate(ms); } catch (e) { /* nic */ }
+  }
   // ------------------------------------------------------------ zpracování událostí
   function onEvent(e) {
     if (app.demo) return;
@@ -418,10 +426,10 @@
     goalEvent(e);
     switch (e.type) {
       case 'emit': Sound.photon(e.E); break;
-      case 'absorb': Sound.blip(300, 0.1, 'sine', 0.04, 2.2); break;
-      case 'ionize': Sound.blip(500, 0.18, 'triangle', 0.035, 0.4); break;
+      case 'absorb': Sound.blip(300, 0.1, 'sine', 0.04, 2.2); buzz(12); break;
+      case 'ionize': Sound.blip(500, 0.18, 'triangle', 0.035, 0.4); if (e.by !== 'thermal') buzz(18); break;
       case 'annihilate': Sound.blip(110, 0.5, 'sine', 0.09, 0.5); break;
-      case 'pair': Sound.blip(180, 0.3, 'triangle', 0.06, 3); break;
+      case 'pair': Sound.blip(180, 0.3, 'triangle', 0.06, 3); buzz(30); break;
       case 'react': Sound.blip(160 + R() * 60, 0.08, 'square', 0.012); break;
       case 'photoeffect': Sound.blip(1200, 0.05, 'square', 0.02); break;
     }
@@ -508,7 +516,10 @@
     const m = app.mission, ms = app.ms;
     if (!m) { el.hidden = true; return; }
     el.hidden = false;
-    let h = `<h4><span>${esc(m.icon)} Úkoly</span><span class="sp"></span><button class="btn sm" id="gBrief">Zadání</button><button class="btn sm" id="gMin" title="Sbalit">${el.classList.contains('min') ? '+' : '–'}</button></h4><div class="gbody"><div class="coach" id="coachBox" hidden></div>`;
+    const nOk = m.goals.filter((g, i) => ms.counts[i] >= (g.need || 1)).length;
+    const cmp = isCompact();
+    const minLbl = cmp ? (el.classList.contains('expand') ? '▴' : '▾') : el.classList.contains('min') ? '+' : '–';
+    let h = `<h4><span>${esc(m.icon)} Úkoly <span class="gcount">${nOk}/${m.goals.length}</span></span><span class="sp"></span><button class="btn sm" id="gBrief">Zadání</button><button class="btn sm" id="gMin" title="${cmp ? 'Ukázat všechny úkoly' : 'Sbalit'}">${minLbl}</button></h4><div class="gbody"><div class="coach" id="coachBox" hidden></div>`;
     m.goals.forEach((g, i) => {
       const need = g.need || 1, c = ms.counts[i], ok = c >= need;
       const just = ms.just === i && performance.now() - ms.justT < 1500;
@@ -529,10 +540,10 @@
       h += '</div>';
     }
     if (m.stars && m.stars.stat) h += `<div class="lbl" id="gStat" style="margin-top:8px"></div>`;
-    h += `<div class="gbtns"><button class="btn sm" id="gHint">💡 Nápověda</button></div><div class="hint" id="gHintBox" hidden></div></div>`;
+    h += `<div class="gbtns hintrow"><button class="btn sm" id="gHint">💡 Nápověda</button></div><div class="hint" id="gHintBox" hidden></div></div>`;
     el.innerHTML = h;
     $('#gBrief').onclick = () => showBrief(m, true);
-    $('#gMin').onclick = () => { el.classList.toggle('min'); renderGoals(); };
+    $('#gMin').onclick = () => { el.classList.toggle(isCompact() ? 'expand' : 'min'); renderGoals(); };
     $('#gHint').onclick = () => {
       const box = $('#gHintBox');
       box.hidden = false;
@@ -1106,8 +1117,8 @@
     const dx = a.x1 - a.x0, dy = a.y1 - a.y0;
     const ang = Math.atan2(dy, dx);
     const l = Math.hypot(dx, dy);
-    for (const t of [0, Math.PI, -Math.PI]) {
-      if (Math.abs(ang - t) < 0.07) { a.y1 = a.y0; a.x1 = a.x0 + Math.cos(t) * l; }
+    for (const t of W.transposed ? [Math.PI / 2, -Math.PI / 2] : [0, Math.PI, -Math.PI]) {
+      if (Math.abs(ang - t) < 0.07) { a.x1 = a.x0 + Math.cos(t) * l; a.y1 = a.y0 + Math.sin(t) * l; }
     }
   }
   function shootDir() {
@@ -1146,13 +1157,17 @@
   // výstřel na terč: částice přiletí zleva a míří tam, kde terč bude
   function shootAt(t, tool, E) {
     const p = tgtPos(t);
-    const D = Math.max(40, Math.min(190, p.x - W.view.x0 - 20));
+    const d = shotDir();
+    const room = d.x ? p.x - W.view.x0 - 20 : p.y - W.view.y0 - 20;
+    const D = Math.max(40, Math.min(190, room));
     const sp = tool === 'photon' ? 600 : Math.max(30, KL.eSpeed(E));
     const T = D / sp;
     const vx = t.m && !t.m.fixed ? t.m.vx || 0 : 0, vy = t.m && !t.m.fixed ? t.m.vy || 0 : 0;
     const tx = p.x + vx * T, ty = p.y + vy * T;
-    shoot(tool, E, tx - D, ty, { x: 1, y: 0 });
+    shoot(tool, E, tx - d.x * D, ty - d.y * D, d);
   }
+  // „zleva“ – ve scéně postavené na výšku tedy „shora“
+  const shotDir = () => (W.transposed ? { x: 0, y: 1 } : { x: 1, y: 0 });
   function fireAt(t) {
     const n = app.burst === '∞' ? 1 : app.burst;
     const tool = app.tool, E = curE();
@@ -1363,7 +1378,7 @@
     for (const e of W.emitters) if (e.x0 !== undefined && e.y !== undefined) add(e.x0, e.y - 70, e.x1, e.y);
     for (const m of W.mat) add(m.x - 30, m.y - 30, m.x + 30, m.y + 30);
     if (!isFinite(x0)) return null;
-    const pad = 64;
+    const pad = isCompact() ? 18 : 64;
     x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
     // příliš malý výřez nepřibližujeme donekonečna
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -1378,6 +1393,7 @@
   }
   function applyConfig(cfg) {
     app.baseMag = autoMag(cfg);
+    syncOrientation();
     app.fit = contentRect(cfg);
     app.allowed = cfg.tools;
     if (!app.allowed.includes(app.tool)) app.tool = app.allowed[0];
@@ -1620,7 +1636,7 @@
     const m = app.mode === 'menu' ? null : app.mission;
     rend.draw(W, {
       bg: m && m.bg ? m.bg : 'lab', labels: save.labels && app.mode !== 'menu', aim: app.aim, ghost: app.ghost, eraser: app.eraser,
-      selected: app.selected, masked: app.masked, hover: app.mode !== 'menu' && !app.aim ? app.hover : null, hoverColor: aimColor(),
+      selected: app.selected, masked: app.masked, hover: app.mode !== 'menu' && !app.aim ? app.hover : null, hoverColor: aimColor(), shotDir: shotDir(),
       coachTarget: app.mode !== 'menu' && app.coach ? app.coach.target : null, boundsLabel: m ? m.boundsLabel : '', drawScenery: m ? m.drawScenery : null,
     });
     if (app.mode !== 'menu') {
@@ -1649,22 +1665,53 @@
     const st = $('#stage').getBoundingClientRect();
     const tools = $('#tools').getBoundingClientRect();
     const dock = $('#dock').getBoundingClientRect();
-    const narrow = st.width < 700;
+    const narrow = isCompact();
     const goals = $('#goals');
     const gr = goals.hidden ? null : goals.getBoundingClientRect();
     const b = W.bounds;
+    const land = narrow && st.width > st.height;
+    if (narrow) {
+      // telefon: scéna vyplní vše kromě proužku navádění a spodní lišty (na šířku vedle úkolů)
+      const hasG = gr && gr.height;
+      return {
+        l: land && hasG ? gr.right - st.left + 4 : 0,
+        t: !land && hasG ? gr.bottom - st.top + 2 : 42,
+        r: land && tools.width ? st.right - tools.left + 4 : 0,
+        b: dock.height ? st.bottom - dock.top + 2 : 0,
+        fit: app.fit || null,
+      };
+    }
     return {
-      l: narrow || !tools.width ? 0 : gr && gr.height && !goals.classList.contains('docked') && st.width > 1000 ? gr.right - st.left + 8 : tools.right - st.left + 6,
-      t: narrow && gr && gr.height ? gr.bottom - st.top + 4 : 52,
+      l: !tools.width ? 0 : gr && gr.height && !goals.classList.contains('docked') && st.width > 1000 ? gr.right - st.left + 8 : tools.right - st.left + 6,
+      t: 52,
       r: 0,
       b: dock.height ? st.bottom - dock.top + 6 : 0,
-      fit: narrow && b ? { x0: b.x0 - 40, y0: b.y0 - 40, x1: b.x1 + 40, y1: b.y1 + 40 } : app.fit || null,
+      fit: app.fit || null,
     };
+  }
+  // telefon / malé okno: kompaktní ovládání; na výšku se scéna postaví (prohodí osy)
+  const isCompact = () => window.innerWidth <= 820 || window.innerHeight <= 520;
+  // jen komora s plynem (bez zrcadel, destiček, detektorů a zdrojů) – lze ji libovolně přetvarovat
+  const reshapable = () => !!W.bounds && !W.plates.length && !W.mirrors.length && !W.detectors.length && !W.emitters.length && !W.g
+    && !(app.mission && app.mission.portrait === false) && !W.mat.some((m) => m.fixed);
+  function syncOrientation() {
+    const cmp = isCompact();
+    document.documentElement.classList.toggle('compact', cmp);
+    if (app.mode !== 'mission' && app.mode !== 'sandbox') return false;
+    if (reshapable()) return false;
+    const canT = app.mode === 'sandbox' || !(app.mission && app.mission.portrait === false);
+    const want = cmp && canT && window.innerHeight > window.innerWidth * 1.08;
+    if (W.transposed !== want) {
+      W.transpose();
+      app.fit = contentRect(app.mission || {});
+      return true;
+    }
+    return false;
   }
   // úkoly: na širokém displeji v pravém panelu (nepřekrývají scénu), na úzkém nad scénou
   function placeGoals() {
     const g = $('#goals');
-    const docked = window.innerWidth > 820 && save.side;
+    const docked = !isCompact() && save.side;
     const parent = docked ? $('#side') : $('#stage');
     if (g.parentElement !== parent) {
       if (docked) parent.prepend(g);
@@ -1673,11 +1720,23 @@
       g.classList.toggle('glass', !docked);
     }
   }
+  let lastCompact = null;
   function onResize() {
+    const cmp = isCompact();
+    if (syncOrientation() || cmp !== lastCompact) {
+      lastCompact = cmp;
+      if (app.mode === 'mission' || app.mode === 'sandbox') { renderGoals(); app.fit = contentRect(app.mission || {}); }
+    }
+    // komora s plynem se přizpůsobí tvaru volné plochy
+    if ((app.mode === 'mission' || app.mode === 'sandbox') && reshapable()) {
+      const r = $('#stage').getBoundingClientRect(), I = insets();
+      const vw = r.width - I.l - I.r, vh = r.height - I.t - I.b;
+      if (vw > 50 && vh > 50 && W.reshape(vw / vh)) app.fit = contentRect(app.mission || {});
+    }
     rend.resize(app.mode === 'menu' && app.demo ? { l: 0, t: 0, r: 0, b: 0 } : insets());
     W.view = rend.view;
     // na malém displeji částice ještě trochu zvětšíme
-    rend.mag = (app.baseMag || 1) * (rend.zoom < 0.5 && (app.baseMag || 1) > 1 ? 1.3 : 1);
+    rend.mag = (app.baseMag || 1) * (rend.zoom < 0.7 && (app.baseMag || 1) > 1 ? 1.3 : 1);
     placeGoals();
     const dk = $('#dock').getBoundingClientRect();
     document.documentElement.style.setProperty('--dockH', Math.round(dk.height || 0) + 'px');

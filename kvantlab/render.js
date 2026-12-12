@@ -82,9 +82,17 @@
       this.cv.width = Math.round(this.cw * this.dpr);
       this.cv.height = Math.round(this.ch * this.dpr);
       const vw = Math.max(100, this.cw - I.l - I.r), vh = Math.max(100, this.ch - I.t - I.b);
-      this.zoom = Math.min(vw / 1240, vh / 720);
-      this.cx = I.l + vw / 2;
-      this.cy = I.t + vh / 2;
+      if (I.fit) {
+        // úzký displej: přiblížit přímo na komoru
+        const f = I.fit;
+        this.zoom = Math.min(vw / (f.x1 - f.x0), vh / (f.y1 - f.y0), (vw / 1240) * 1.6);
+        this.cx = I.l + vw / 2 - ((f.x0 + f.x1) / 2) * this.zoom;
+        this.cy = I.t + vh / 2 - ((f.y0 + f.y1) / 2) * this.zoom;
+      } else {
+        this.zoom = Math.min(vw / 1240, vh / 720);
+        this.cx = I.l + vw / 2;
+        this.cy = I.t + vh / 2;
+      }
       this.view = { x0: -this.cx / this.zoom, y0: -this.cy / this.zoom, x1: (this.cw - this.cx) / this.zoom, y1: (this.ch - this.cy) / this.zoom };
     }
     toWorld(sx, sy) {
@@ -246,10 +254,14 @@
       const ctx = this.ctx;
       const many = w.mat.length > 260;
       const labels = ui.labels && !many;
+      const g = this.mag || 1;
       for (const m of w.mat) {
         const s = SP[m.sp];
+        // u řídkých scén kreslíme částice větší, aby byly dobře vidět a dalo se na ně kliknout
+        if (g !== 1) { ctx.save(); ctx.translate(m.x, m.y); ctx.scale(g, g); ctx.translate(-m.x, -m.y); }
         if (s.type === 'mol' || (s.type === 'ion' && s.atoms)) this.molecule(m, s, labels, t, ui);
         else this.atom(m, s, labels, t, ui);
+        if (g !== 1) ctx.restore();
       }
     }
     atom(m, s, labels, t, ui) {
@@ -507,6 +519,55 @@
       const ctx = this.ctx;
       const z = this.zoom;
       const aim = ui.aim;
+      // terč pod kurzorem: kam poletí výstřel
+      const tg = ui.hover;
+      if (tg) {
+        const p = tg.m ? { x: tg.m.x, y: tg.m.y, r: SP[tg.m.sp].r * (this.mag || 1) } : { x: tg.pl.x + tg.pl.w / 2, y: tg.y, r: tg.pl.w / 2 };
+        const col = ui.hoverColor || '#fff';
+        const r = p.r + 8 + Math.sin(t * 6) * 1.5;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2 / z;
+        ctx.beginPath();
+        for (let i = 0; i < 4; i++) {
+          const a0 = i * (TAU / 4) + 0.35;
+          ctx.moveTo(p.x + Math.cos(a0) * r, p.y + Math.sin(a0) * r);
+          ctx.arc(p.x, p.y, r, a0, a0 + 0.85);
+        }
+        ctx.stroke();
+        ctx.setLineDash([5 / z, 7 / z]);
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 190, p.y);
+        ctx.lineTo(p.x - r, p.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+      // navádění: na který objekt kliknout
+      const ct = ui.coachTarget;
+      if (ct && !(ct.dead)) {
+        const r0 = (ct.sp && SP[ct.sp] ? SP[ct.sp].r * (this.mag || 1) : 10) + 10;
+        const k = (t * 1.2) % 1;
+        ctx.strokeStyle = `rgba(255,226,122,${0.9 * (1 - k)})`;
+        ctx.lineWidth = 2.5 / z;
+        ctx.beginPath();
+        ctx.arc(ct.x, ct.y, r0 + k * 26, 0, TAU);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,226,122,0.9)';
+        ctx.lineWidth = 2 / z;
+        ctx.beginPath();
+        ctx.arc(ct.x, ct.y, r0, 0, TAU);
+        ctx.stroke();
+        // šipka shora
+        const by = ct.y - r0 - 14 - Math.abs(Math.sin(t * 4)) * 8;
+        ctx.fillStyle = '#ffe27a';
+        ctx.beginPath();
+        ctx.moveTo(ct.x, by);
+        ctx.lineTo(ct.x - 9, by - 14);
+        ctx.lineTo(ct.x + 9, by - 14);
+        ctx.closePath();
+        ctx.fill();
+      }
       if (aim) {
         const dx = aim.x1 - aim.x0, dy = aim.y1 - aim.y0;
         const l = Math.hypot(dx, dy);
@@ -761,6 +822,7 @@
       return (a + b) / 2;
     };
     let k = 0;
+    const drawnLam = new Set();
     for (const ev of o.history || []) {
       const age = now - ev.t;
       if (age > 3.2) continue;
@@ -804,9 +866,13 @@
       ctx.lineTo(xb - ux * 7 + uy * 4, yb - uy * 7 - ux * 4);
       ctx.fill();
       if (ev.lam && (ev.kind === 'emit' || ev.kind === 'abs') && age < 2.5) {
-        ctx.font = '600 10px system-ui, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(KL.fmtL(ev.lam), Math.max(xa, xb) + 5, (ya + yb) / 2);
+        const lk = Math.round(ev.lam * 10);
+        if (!drawnLam.has(lk)) {
+          drawnLam.add(lk);
+          ctx.font = '600 10px system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(KL.fmtL(ev.lam), Math.max(xa, xb) + 5, (ya + yb) / 2);
+        }
       }
     }
     // foton / elektron připravený k výstřelu
@@ -831,17 +897,27 @@
       ctx.stroke();
       ctx.font = '600 10.5px system-ui, sans-serif';
       ctx.textAlign = 'right';
+      const fillText0 = ctx.fillText.bind(ctx);
+      // popisek s tmavým podkladem, aby se nepřekrýval s hladinami
+      const label = (txt, lx, ly) => {
+        const st = ctx.fillStyle;
+        const wd = ctx.measureText(txt).width;
+        ctx.fillStyle = 'rgba(8,12,23,0.88)';
+        ctx.fillRect(lx - wd - 4, ly - 10, wd + 8, 14);
+        ctx.fillStyle = st;
+        fillText0(txt, lx, ly);
+      };
       if (o.tool === 'photon') {
         if (resLine) {
           ctx.fillStyle = '#7dffb0';
           const up = resLine.l === fromLv;
-          ctx.fillText((up ? 'rezonance ' : 'stimulace ') + levels[resLine.l].label + ' ↔ ' + levels[resLine.u].label, x - 8, Math.max(padT + 22, y1 + 4));
+          label((up ? 'rezonance ' : 'stimulace ') + levels[resLine.l].label + ' ↔ ' + levels[resLine.u].label, x - 8, Math.max(padT + 22, y1 - 6));
         } else if (Et >= IE) {
           ctx.fillStyle = '#8fb6ff';
-          ctx.fillText('ionizuje, Ek = ' + KL.fmtE(Et - IE), x - 8, Math.max(padT + 22, y1 + 14));
+          label('ionizuje, Ek = ' + KL.fmtE(Et - IE), x - 8, Math.max(padT + 22, y1 + 14));
         } else {
           ctx.fillStyle = '#7f8ca3';
-          ctx.fillText('mimo rezonanci – projde', x - 8, Math.max(padT + 22, y1 + 4));
+          label('mimo rezonanci – projde', x - 8, Math.max(padT + 22, y1 - 6));
         }
       } else {
         ctx.fillStyle = '#7fd8ff';

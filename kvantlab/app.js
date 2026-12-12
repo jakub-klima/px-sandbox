@@ -49,7 +49,7 @@
     photonE: 1.9, electronKE: 5, positronKE: 20, atomSp: 'H',
     ranges: {}, allowed: [], env: {}, masked: false, atoms: null,
     focus: 'H', selected: null, history: [], bins: new Map(), specN: 0,
-    aim: null, ghost: null, eraser: null, lastDir: { x: 1, y: 0 },
+    aim: null, ghost: null, eraser: null, hover: null, coach: null, lastDir: { x: 1, y: 0 },
   };
   const TOOLS = {
     photon: { icon: '∿', label: 'Foton', key: '1' },
@@ -76,7 +76,7 @@
     d.className = 'toast ' + kind;
     d.innerHTML = html;
     box.appendChild(d);
-    while (box.children.length > 3) box.firstChild.remove();
+    while (box.children.length > 2) box.firstChild.remove();
     setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 400); }, ms);
     d.onclick = () => d.remove();
   }
@@ -107,7 +107,9 @@
     if (!d) return;
     save.disc[key] = true;
     persist();
-    toast(`<div class="tt">${d.icon} Nový objev: ${esc(d.title)}</div><div class="tx">${esc(d.text)}</div>`, 'disc', 9000);
+    // jen první věta – celý text je v deníku objevů
+    const first = d.text.split(/(?<=[.!?])\s+(?=[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ])/)[0];
+    toast(`<div class="tt">${d.icon} Nový objev: ${esc(d.title)}</div><div class="tx">${esc(first)}</div>`, 'disc', 6500);
     Sound.chime();
   }
 
@@ -302,6 +304,7 @@
     if (e.type === 'emit') specAdd(e);
     histAdd(e);
     if (e.type === 'coincidence') W.addFx({ kind: 'line', x1: e.a.x, y1: e.a.y, x2: e.b.x, y2: e.b.y, color: '#ff9bf0', life: 2.6 });
+    if (app.ms && app.mode === 'mission') { const c = app.ms.evc || (app.ms.evc = {}); c[e.type] = (c[e.type] || 0) + 1; }
     goalEvent(e);
     switch (e.type) {
       case 'emit': Sound.photon(e.E); break;
@@ -325,13 +328,15 @@
       if (g.test(e, W, ms)) {
         ms.counts[i]++;
         ch = true;
-        if (ms.counts[i] >= (g.need || 1)) goalDone(g);
+        if (ms.counts[i] >= (g.need || 1)) goalDone(g, i);
       }
     });
     if (ch) { renderGoals(); checkComplete(); }
   }
-  function goalDone(g) {
-    toast('✓ ' + esc(g.text), 'good', 2600);
+  function goalDone(g, i) {
+    app.ms.just = i;
+    app.ms.justT = performance.now();
+    if ($('#goals').classList.contains('min')) toast('✓ ' + esc(g.text), 'good', 2600);
     Sound.blip(660, 0.15, 'triangle', 0.05, 1.5);
   }
   function goalCheck() {
@@ -346,7 +351,7 @@
       if (v !== ms.counts[i]) {
         ms.counts[i] = v;
         ch = true;
-        if (v >= need) goalDone(g);
+        if (v >= need) goalDone(g, i);
       }
     });
     if (ch) { renderGoals(); checkComplete(); }
@@ -393,10 +398,11 @@
     const m = app.mission, ms = app.ms;
     if (!m) { el.hidden = true; return; }
     el.hidden = false;
-    let h = `<h4><span>${esc(m.icon)} Úkoly</span><span class="sp"></span><button class="btn sm" id="gBrief">Zadání</button><button class="btn sm" id="gMin" title="Sbalit">${el.classList.contains('min') ? '+' : '–'}</button></h4><div class="gbody">`;
+    let h = `<h4><span>${esc(m.icon)} Úkoly</span><span class="sp"></span><button class="btn sm" id="gBrief">Zadání</button><button class="btn sm" id="gMin" title="Sbalit">${el.classList.contains('min') ? '+' : '–'}</button></h4><div class="gbody"><div class="coach" id="coachBox" hidden></div>`;
     m.goals.forEach((g, i) => {
       const need = g.need || 1, c = ms.counts[i], ok = c >= need;
-      h += `<div class="goal ${ok ? 'ok' : ''}"><span class="ck">${ok ? '✓' : ''}</span><span class="gt">${esc(g.text)}</span>${need > 1 ? `<span class="pr">${c}/${need}</span>` : ''}</div>`;
+      const just = ms.just === i && performance.now() - ms.justT < 1500;
+      h += `<div class="goal ${ok ? 'ok' : ''} ${just ? 'just' : ''}"><span class="ck">${ok ? '✓' : ''}</span><span class="gt">${esc(g.text)}</span>${need > 1 ? `<span class="pr">${c}/${need}</span>` : ''}</div>`;
     });
     if (m.actions) {
       h += '<div class="gbtns">';
@@ -448,6 +454,34 @@
       };
     });
     updateStatLine();
+    coachKey = null;
+    updateCoach();
+  }
+
+  // ------------------------------------------------------------ navádění („co teď udělat“)
+  let coachKey = null;
+  function updateCoach() {
+    const m = app.mission, ms = app.ms;
+    let c = null;
+    if (app.mode === 'mission' && m && ms && !ms.done && !ms.failed) {
+      if (m.coach) c = m.coach(W, ms, app) || null;
+      if (!c && m.how) c = { text: m.how };
+    }
+    app.coach = c;
+    const key = c ? c.text + '|' + (c.ui || '') : '';
+    const box = $('#coachBox');
+    if (box && key !== coachKey) {
+      const fresh = coachKey !== null && key;
+      coachKey = key;
+      box.hidden = !c;
+      if (c) {
+        box.innerHTML = `<span class="ci">${c.done ? '✓' : '👉'}</span><span>${c.text}</span>`;
+        box.classList.toggle('ok', !!c.done);
+        if (fresh) { box.classList.remove('new'); void box.offsetWidth; box.classList.add('new'); }
+      }
+    }
+    document.querySelectorAll('.pulse').forEach((x) => x.classList.remove('pulse'));
+    if (c && c.ui) document.querySelectorAll(c.ui).forEach((x) => x.classList.add('pulse'));
   }
   function updateStatLine() {
     const el = $('#gStat');
@@ -518,7 +552,7 @@
         <div class="fine"><button class="btn" data-f="0.99" title="−1 %">−1%</button><button class="btn" data-f="0.999" title="−0,1 %">−.1</button><button class="btn" data-f="1.001" title="+0,1 %">+.1</button><button class="btn" data-f="1.01" title="+1 %">+1%</button></div>
         <input type="text" id="ein" placeholder="${t === 'photon' ? '121,6 nm' : '5 eV'}" title="${t === 'photon' ? 'Zadej energii (eV, keV, MeV) nebo vlnovou délku (nm, µm, pm) a Enter' : 'Zadej kinetickou energii (eV, keV, MeV) a Enter'}">
         <div class="burst"><span>dávka</span>${[1, 5, 20, '∞'].map((n) => `<button class="btn ${app.burst === n ? 'on' : ''}" data-b="${n}">${n}</button>`).join('')}</div>
-      </div><canvas class="ebar" id="ebar"></canvas>`;
+      </div><div class="qchips" id="qchips"></div><canvas class="ebar" id="ebar"></canvas>`;
       el.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => setCurE(curE() * parseFloat(b.dataset.f))));
       el.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => { app.burst = b.dataset.b === '∞' ? '∞' : +b.dataset.b; renderDock(); }));
       const inp = $('#ein');
@@ -531,6 +565,8 @@
       };
       inp.oninput = () => (inp.style.borderColor = '');
       bindEbar($('#ebar'));
+      chipKey = '';
+      renderQChips();
       updateReadout();
       ebarDirty = true;
     } else if (t === 'atom') {
@@ -551,6 +587,68 @@
     }
     renderEnv();
   }
+  // rychlá volba: přechody ze základního stavu a prahy přítomných částic
+  let chipKey = '';
+  function chipList() {
+    const t = app.tool, out = [];
+    if (app.masked || !isGun(t) || t === 'positron') return out;
+    const [lo, hi] = app.ranges[t];
+    const sps = [...new Set(W.mat.map((m) => m.sp))];
+    const short = (l) => l.replace('n = ', '');
+    for (const sp of sps) {
+      const s = SP[sp];
+      if (t === 'photon') {
+        if (s.type === 'atom' && s.hasLevels) {
+          for (const ln of s.up[0]) out.push({ E: ln.E, sp, lam: ln.lam, sub: `${sp} ${short(s.levels[0].label)}→${short(s.levels[ln.u].label)}` });
+          out.push({ E: s.IE, sp, sub: `ionizace ${sp}`, thr: true });
+        } else if (s.type === 'atom' && s.IE) out.push({ E: s.IE, sp, sub: `ionizace ${sp}`, thr: true });
+        else if (s.type === 'mol' && s.photo) {
+          // nejsilnější absorpce v pásu
+          let bE = s.photo.min, bp = 0;
+          for (let E = s.photo.min; E < Math.min(hi, 15); E *= 1.01) { const p = s.photo.p(E); if (p > bp + 1e-3) { bp = p; bE = E; } }
+          out.push({ E: bE, sp, sub: `rozbije ${s.formula}`, lam: HC / bE });
+        }
+      } else if (s.type === 'atom') {
+        if (s.hasLevels) for (let i = 1; i < Math.min(s.levels.length, 7); i++) out.push({ E: s.levels[i].E, sp, sub: `${sp} → ${short(s.levels[i].label)}` });
+        out.push({ E: s.IE, sp, sub: `ionizace ${sp}`, thr: true });
+      } else if (s.type === 'mol' && s.eThr && s.eThr < 50) out.push({ E: s.eThr, sp, sub: `rozbije ${s.formula}`, thr: true });
+    }
+    if (t === 'photon') for (const p of W.plates) if (!out.some((o) => o.metal === p.metal)) out.push({ E: KL.METALS[p.metal].W, metal: p.metal, sub: `práh ${p.metal}`, thr: true });
+    if (t === 'electron' && W.mat.some((m) => SP[m.sp].type === 'ion' && !SP[m.sp].atoms)) out.push({ E: 0.5, sub: 'pomalý elektron' });
+    if (t === 'photon' && W.mat.some((m) => m.sp === 'Pb')) out.push({ E: KL.PB_K_EDGE * 1.4, sub: 'nad hranou K olova', thr: true });
+    if (t === 'photon' && W.mat.some((m) => SP[m.sp].Z >= 50)) out.push({ E: 2 * ME, sub: 'práh tvorby páru', thr: true }, { E: 3e6, sub: 'tvrdé gama 3 MeV' });
+    if (t === 'photon' && W.mat.some((m) => m.sp === 'C')) out.push({ E: 20000, sub: 'měkký rentgen' }, { E: 500000, sub: 'gama 500 keV' });
+    const seen = new Set();
+    return out.filter((o) => o.E >= lo && o.E <= hi && !seen.has(o.sub) && seen.add(o.sub)).sort((a, b) => a.E - b.E).slice(0, 14);
+  }
+  function renderQChips() {
+    const el = $('#qchips');
+    if (!el) return;
+    const list = chipList();
+    const key = app.tool + list.map((o) => o.sub).join('|');
+    if (key === chipKey) return markQChips();
+    chipKey = key;
+    el.hidden = !list.length;
+    el.innerHTML = list.map((o, i) => {
+      const lam = o.lam || (app.tool === 'photon' ? HC / o.E : 0);
+      const col = lam && lam >= 380 && lam <= 750 ? KL.lamCSS(lam) : lam && lam < 380 ? '#b48cff' : lam ? '#ff7070' : app.tool === 'electron' ? '#4fd2ff' : '#ccc';
+      const main = app.tool === 'photon' && o.E < 1000 ? fmtL(HC / o.E) : fmtE(o.E);
+      return `<button class="qchip ${o.thr ? 'thr' : ''}" data-i="${i}" data-sub="${esc(o.sub)}" title="${esc(o.sub)} · ${esc(fmtE(o.E))}"><i style="background:${col}"></i><b>${esc(main)}</b><small>${esc(o.sub)}</small></button>`;
+    }).join('');
+    el.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { setCurE(list[+b.dataset.i].E); Sound.blip(700, 0.04, 'triangle', 0.02); }));
+    el._list = list;
+    markQChips();
+    updateCoach();
+  }
+  function markQChips() {
+    const el = $('#qchips');
+    if (!el || !el._list) return;
+    const E = curE();
+    el.querySelectorAll('[data-i]').forEach((b) => {
+      const o = el._list[+b.dataset.i];
+      b.classList.toggle('on', Math.abs(o.E - E) <= KL.tol(o.E) * 0.5);
+    });
+  }
   function updateLimit() {
     const el = $('#limLbl');
     if (el && app.atoms) el.textContent = `přidáno ${W.stats.placed} / ${app.atoms.limit}`;
@@ -558,6 +656,7 @@
   function updateReadout() {
     const t = app.tool;
     if (!isGun(t) || !$('#rdMain')) return;
+    markQChips();
     const E = curE();
     const tk = nearestTick(E);
     if (t === 'photon') {
@@ -623,6 +722,7 @@
     }
     if (t === 'photon') for (const p of W.plates) out.push({ E: KL.METALS[p.metal].W, color: KL.METALS[p.metal].color, label: `výstupní práce ${p.metal}`, dash: true });
     if (t === 'photon' && W.mat.some((m) => SP[m.sp].Z >= 50)) out.push({ E: 2 * ME, color: '#d6ffd6', label: 'práh tvorby páru 1,022 MeV', dash: true });
+    if (t === 'electron' && W.mat.some((m) => SP[m.sp].type === 'ion' && !SP[m.sp].atoms)) out.push({ E: 0.5, sub: 'pomalý elektron' });
     if (t === 'photon' && W.mat.some((m) => m.sp === 'Pb')) out.push({ E: KL.PB_K_EDGE, color: '#a8c8ff', label: 'hrana K olova 88 keV', dash: true });
     return out;
   }
@@ -921,6 +1021,34 @@
     for (let i = 0; i < n; i++) W.later(i * 0.09, () => shoot(tool, E, a.x0, a.y0, d));
     Sound.blip(tool === 'photon' ? 520 : 300, 0.06, 'triangle', 0.03);
   }
+  // terč pod kurzorem: atom/molekula nebo kovová destička
+  function targetAt(x, y) {
+    let best = null, bd = 26 / rend.zoom;
+    for (const m of W.mat) {
+      const d = Math.hypot(m.x - x, m.y - y) - SP[m.sp].r * (rend.mag || 1);
+      if (d < bd) { bd = d; best = m; }
+    }
+    if (best) return { m: best };
+    for (const pl of W.plates) if (x >= pl.x - 8 && x <= pl.x + pl.w + 8 && y >= pl.y && y <= pl.y + pl.h) return { pl, y };
+    return null;
+  }
+  const tgtPos = (t) => (t.m ? { x: t.m.x, y: t.m.y, r: SP[t.m.sp].r } : { x: t.pl.x + t.pl.w / 2, y: t.y, r: t.pl.w / 2 });
+  // výstřel na terč: částice přiletí zleva a míří tam, kde terč bude
+  function shootAt(t, tool, E) {
+    const p = tgtPos(t);
+    const D = 190;
+    const sp = tool === 'photon' ? 600 : Math.max(30, KL.eSpeed(E));
+    const T = D / sp;
+    const vx = t.m && !t.m.fixed ? t.m.vx || 0 : 0, vy = t.m && !t.m.fixed ? t.m.vy || 0 : 0;
+    const tx = p.x + vx * T, ty = p.y + vy * T;
+    shoot(tool, E, tx - D, ty, { x: 1, y: 0 });
+  }
+  function fireAt(t) {
+    const n = app.burst === '∞' ? 1 : app.burst;
+    const tool = app.tool, E = curE();
+    for (let i = 0; i < n; i++) W.later(i * 0.09, () => shootAt(t, tool, E));
+    Sound.blip(tool === 'photon' ? 520 : 300, 0.06, 'triangle', 0.03);
+  }
   function placeAtom(p) {
     if (app.atoms && app.atoms.limit && W.stats.placed >= app.atoms.limit) {
       toast('Limit atomů vyčerpán.', 'warn', 1800);
@@ -948,6 +1076,7 @@
     if (isGun(t)) {
       app.aim = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, color: aimColor(), label: aimLabel() };
       ptr.holdT = 0;
+      ptr.tgt = targetAt(p.x, p.y);
     } else if (t === 'atom') {
       placeAtom(p);
     } else if (t === 'hand') {
@@ -966,11 +1095,14 @@
       if (app.mode === 'menu') return;
       app.ghost = t === 'atom' ? { sp: app.atomSp, x: p.x, y: p.y } : null;
       app.eraser = t === 'eraser' ? { x: p.x, y: p.y, r: 28 } : null;
+      app.hover = isGun(t) ? targetAt(p.x, p.y) : null;
+      cv.style.cursor = app.hover ? 'crosshair' : '';
       return;
     }
     if (Math.hypot(ev.clientX - ptr.cx, ev.clientY - ptr.cy) > 5) ptr.moved = true;
     ptr.x = p.x; ptr.y = p.y;
     if (isGun(t) && app.aim) {
+      if (ptr.moved) app.hover = null;
       app.aim.x1 = p.x; app.aim.y1 = p.y;
       snapAim(app.aim);
       app.aim.label = aimLabel();
@@ -994,7 +1126,10 @@
     if (!ptr) return;
     const t = app.tool;
     if (isGun(t) && app.aim) {
-      if (app.burst !== '∞' || ptr.holdT === 0) fireAim();
+      const a = app.aim;
+      const short = Math.hypot(a.x1 - a.x0, a.y1 - a.y0) * rend.zoom < 10;
+      if (short && ptr.tgt) { if (ptr.holdT === 0) fireAt(ptr.tgt); }
+      else if (app.burst !== '∞' || ptr.holdT === 0) fireAim();
       app.aim = null;
     } else if (t === 'hand') {
       const o = ptr.target;
@@ -1014,7 +1149,7 @@
   };
   cv.addEventListener('pointerup', endPtr);
   cv.addEventListener('pointercancel', endPtr);
-  cv.addEventListener('pointerleave', () => { if (!ptr) { app.ghost = null; app.eraser = null; } });
+  cv.addEventListener('pointerleave', () => { if (!ptr) { app.ghost = null; app.eraser = null; app.hover = null; } });
 
   window.addEventListener('keydown', (ev) => {
     if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'SELECT') return;
@@ -1063,6 +1198,7 @@
   $('#bSide').onclick = () => $('#side').classList.toggle('open');
   $('#bSpecClear').onclick = () => { app.bins.clear(); app.specN = 0; };
   $('#bLogClear').onclick = clearLog;
+  document.querySelectorAll('#side header h3').forEach((h) => (h.onclick = () => { h.closest('section').classList.toggle('closed'); }));
   syncTop();
 
   // ------------------------------------------------------------ mise a laboratoř
@@ -1079,7 +1215,14 @@
     focusKeys = '';
     updateInfo(true);
   }
+  function autoMag(cfg) {
+    if (cfg.mag) return cfg.mag;
+    const n = W.mat.length;
+    if (!n || W.mat.some((m) => m.fixed)) return 1;
+    return n <= 12 ? 1.8 : n <= 20 ? 1.5 : n <= 32 ? 1.25 : 1;
+  }
   function applyConfig(cfg) {
+    app.baseMag = autoMag(cfg);
     app.allowed = cfg.tools;
     if (!app.allowed.includes(app.tool)) app.tool = app.allowed[0];
     app.ranges = {
@@ -1114,6 +1257,9 @@
     $('#tIcon').textContent = m.icon;
     $('#tName').innerHTML = `${esc(m.title)} <small>· ${esc(KL.CHAPTERS[m.ch])}</small>`;
     $('#goals').classList.remove('min');
+    // první kapitola: méně ovládacích prvků a sbalený záznam dějů
+    $('#app').classList.toggle('simple', m.ch === 0);
+    $('#secLog').classList.toggle('closed', m.ch === 0);
     applyConfig(m);
     renderGoals();
     if (!quick) showBrief(m);
@@ -1127,6 +1273,8 @@
     app.masked = false;
     $('#tIcon').textContent = '🧪';
     $('#tName').textContent = 'Volná laboratoř';
+    $('#app').classList.remove('simple');
+    $('#secLog').classList.remove('closed');
     loadScene(app.scene || 'vodik');
   }
   function loadScene(id) {
@@ -1143,8 +1291,10 @@
   function showBrief(m, again) {
     const wasPaused = app.paused;
     showModal(`<div class="chapn">Kapitola ${['I', 'II', 'III', 'IV', 'V'][m.ch]} · ${esc(KL.CHAPTERS[m.ch])}</div>
-      <h2>${esc(m.icon)} ${esc(m.title)}</h2>${m.brief}
+      <h2>${esc(m.icon)} ${esc(m.title)}</h2><p>${esc(m.short)}</p>
+      ${m.how ? `<div class="howbox">🎯 <b>Jak na to:</b> ${m.how}</div>` : ''}
       <div class="glist">${m.goals.map((g) => `<div>${esc(g.text)}</div>`).join('')}</div>
+      <details ${m.ch === 0 && !again ? '' : 'open'}><summary>📘 Co se tu děje (fyzika)</summary>${m.brief}</details>
       <div class="acts">${again ? '' : '<button class="btn" data-a="menu">Zpět do menu</button>'}<button class="btn big pri" data-a="go">${again ? 'Pokračovat' : 'Začít'}</button></div>`, { onClose: () => { app.paused = wasPaused; } });
     $('#modalCard [data-a="go"]').onclick = closeModal;
     const mb = $('#modalCard [data-a="menu"]');
@@ -1174,12 +1324,14 @@
     showModal(`<h2>❔ Jak hrát</h2>
       <p>Jsi v laboratoři, kde vidíš jednotlivé fotony, elektrony, atomy i molekuly. Všechny děje se řídí skutečnou fyzikou: energie hladin a spektrálních čar odpovídají tabulkám, jen časy a rychlosti jsou zpomalené, aby šly sledovat.</p>
       <div class="help-grid">
-        <b>∿ Foton</b><span>Táhni od místa výstřelu směrem, kam má letět, a pusť. Energii nastav na barevném pruhu (značky = přechody přítomných atomů, pruh se k nim přichytí), tlačítky ±, nebo napiš třeba <kbd>656,3 nm</kbd> či <kbd>10,2 eV</kbd>.</span>
-        <b>e⁻ Elektron</b><span>Stejně jako foton, nastavuješ kinetickou energii. Elektron předá atomu jen přesně tolik energie, kolik je mezi hladinami.</span>
+        <b>∿ Foton</b><span><b>Klikni na atom</b> a foton do něj přiletí zleva. Energii vybereš tlačítky nad barevným pruhem (každé odpovídá jednomu přechodu přítomných atomů), nebo posunem po pruhu. Chceš-li střílet jiným směrem, táhni od místa výstřelu a pusť.</span>
+        <b>e⁻ Elektron</b><span>Stejně jako foton, jen nastavuješ pohybovou energii. Elektron předá atomu jen přesně tolik energie, kolik je mezi hladinami.</span>
         <b>e⁺ Pozitron</b><span>Antičástice elektronu – při setkání s elektronem anihiluje.</span>
         <b>⚛ Atom</b><span>Klikáním přidáváš atomy či molekuly, tahem jich nasypeš víc.</span>
         <b>✋ Ruka</b><span>Klikni na částici a uvidíš její stav; táhnutím ji přesuneš.</span>
-        <b>Dávka</b><span>1, 5 nebo 20 částic za sebou. Režim ∞ střílí, dokud držíš tlačítko.</span>
+        <b>Dávka</b><span>1, 5 nebo 20 částic za sebou. Režim ∞ střílí, dokud držíš tlačítko myši.</span>
+        <b>👉 Žlutý rámeček</b><span>V panelu úkolů vždy stojí, co udělat teď. Žlutě pulzující tlačítko nebo kroužek ukazuje, kam kliknout.</span>
+        <b>Přesné ladění</b><span>Tlačítka ±1 % / ±0,1 % a pole pro zápis energie (třeba <kbd>656,3 nm</kbd> či <kbd>10,2 eV</kbd>) se ukážou od druhé kapitoly.</span>
         <b>Klávesy</b><span><kbd>1</kbd>–<kbd>6</kbd> nástroje, <kbd>mezerník</kbd> pauza, <kbd>[</kbd> <kbd>]</kbd> energie ±0,1 %, <kbd>{</kbd> <kbd>}</kbd> ±1 %, <kbd>Esc</kbd> menu.</span>
       </div>
       <p><b>Vpravo</b> je diagram energetických hladin (tečky = kolik atomů je v které hladině, šipky = právě proběhlé přechody), spektrometr se všemi vyzářenými fotony a záznam dějů s vysvětlením.</p>
@@ -1205,15 +1357,16 @@
     el.hidden = false;
     const total = KL.MISSIONS.reduce((a, m) => a + (save.stars[m.id] || 0), 0);
     const nd = KL.DISCOVERIES.filter((d) => save.disc[d.key]).length;
+    const nextM = KL.MISSIONS.find((m) => !save.stars[m.id]) || KL.MISSIONS[0];
     let h = `<div class="menu-wrap"><a class="back" href="../index.html">← PxSandbox</a>
       <div class="hero"><h1>Kvantová dílna</h1><p>Střílej fotony a elektrony do atomů a molekul. Sleduj kvantové skoky, spektrální čáry, fotoefekt, laser, řetězové reakce, ozonovou vrstvu i zrod antihmoty – podle skutečných fyzikálních dat.</p>
-      <div class="menu-btns">${app.started ? '<button class="btn big pri" id="mCont">▶ Pokračovat</button>' : ''}<button class="btn big ${app.started ? '' : 'pri'}" id="mSand">🧪 Volná laboratoř</button><button class="btn big" id="mDisc">📖 Deník objevů ${nd}/${KL.DISCOVERIES.length}</button><button class="btn big" id="mHelp">❔ Jak hrát</button></div>
+      <div class="menu-btns">${app.started ? '<button class="btn big pri" id="mCont">▶ Pokračovat</button>' : ''}<button class="btn big ${app.started ? '' : 'pri'}" id="mPlay">${nextM === KL.MISSIONS[0] ? '▶ Začít hrát' : '▶ Další mise: ' + esc(nextM.title)}</button><button class="btn big" id="mSand">🧪 Volná laboratoř</button><button class="btn big" id="mDisc">📖 Deník objevů ${nd}/${KL.DISCOVERIES.length}</button><button class="btn big" id="mHelp">❔ Jak hrát</button></div>
       <div class="totals">Hvězdy z misí: ★ ${total} / ${KL.MISSIONS.length * 3}</div></div>`;
     KL.CHAPTERS.forEach((ch, ci) => {
       h += `<div class="chap"><h2>Kapitola ${['I', 'II', 'III', 'IV', 'V'][ci]} · ${esc(ch)}</h2><div class="mgrid">`;
       for (const m of KL.MISSIONS.filter((x) => x.ch === ci)) {
         const s = save.stars[m.id] || 0;
-        h += `<button class="mcard" data-m="${m.id}"><div class="mi">${m.icon}</div><div><div class="mt">${esc(m.title)}</div><div class="ms">${esc(m.short)}</div><div class="st">${s ? starStr(s) : '<span class="e">☆☆☆</span>'}</div></div></button>`;
+        h += `<button class="mcard ${m === nextM ? 'next' : ''}" data-m="${m.id}"><div class="mi">${m.icon}</div><div><div class="mt">${esc(m.title)}${m === nextM ? '<span class="badge">další</span>' : ''}</div><div class="ms">${esc(m.short)}</div><div class="st">${s ? starStr(s) : '<span class="e">☆☆☆</span>'}</div></div></button>`;
       }
       h += '</div></div>';
     });
@@ -1221,6 +1374,7 @@
     el.innerHTML = h;
     el.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { Sound.ensure(); startMission(KL.MISSIONS.find((m) => m.id === b.dataset.m)); }));
     $('#mSand').onclick = () => { Sound.ensure(); startSandbox(); };
+    $('#mPlay').onclick = () => { Sound.ensure(); startMission(nextM); };
     $('#mDisc').onclick = showDiscoveries;
     $('#mHelp').onclick = showHelp;
     const c = $('#mCont');
@@ -1235,6 +1389,8 @@
   // ukázková scéna za menu
   function demoScene() {
     baseReset();
+    app.baseMag = 1.3;
+    rend.mag = 1.3;
     app.demo = true;
     W.T = 60;
     W.thermo = 0;
@@ -1284,17 +1440,21 @@
       if (ptr && app.aim && app.burst === '∞' && isGun(app.tool) && app.mode !== 'menu') {
         holdAcc += dt;
         const a = app.aim;
-        if (Math.hypot(a.x1 - a.x0, a.y1 - a.y0) * rend.zoom > 10 && holdAcc > 0.08) {
+        const far = Math.hypot(a.x1 - a.x0, a.y1 - a.y0) * rend.zoom > 10;
+        if ((far || ptr.tgt) && holdAcc > 0.08) {
           holdAcc = 0;
           ptr.holdT = (ptr.holdT || 0) + 1;
-          shoot(app.tool, curE(), a.x0, a.y0, shootDir());
+          if (far) shoot(app.tool, curE(), a.x0, a.y0, shootDir());
+          else if (ptr.tgt.m && ptr.tgt.m.dead) ptr.tgt = null;
+          else shootAt(ptr.tgt, app.tool, curE());
         }
       }
     }
     const m = app.mode === 'menu' ? null : app.mission;
     rend.draw(W, {
       bg: m && m.bg ? m.bg : 'lab', labels: save.labels && app.mode !== 'menu', aim: app.aim, ghost: app.ghost, eraser: app.eraser,
-      selected: app.selected, masked: app.masked, boundsLabel: m ? m.boundsLabel : '', drawScenery: m ? m.drawScenery : null,
+      selected: app.selected, masked: app.masked, hover: app.mode !== 'menu' && !app.aim ? app.hover : null, hoverColor: aimColor(),
+      coachTarget: app.mode !== 'menu' && app.coach ? app.coach.target : null, boundsLabel: m ? m.boundsLabel : '', drawScenery: m ? m.drawScenery : null,
     });
     if (app.mode !== 'menu') {
       if (now - sideT > 33) { sideT = now; drawSide(); }
@@ -1308,6 +1468,8 @@
         $('#specCount').textContent = app.specN ? app.specN + ' fotonů' : '';
         const tk = computeTicks();
         if (JSON.stringify(tk.map((x) => x.E)) !== JSON.stringify(ticksCache.map((x) => x.E))) { ticksCache = tk; ebarDirty = true; updateReadout(); }
+        renderQChips();
+        updateCoach();
         envOut();
       }
       if (ebarDirty) { ebarDirty = false; drawEbar(); }
@@ -1321,16 +1483,24 @@
     const tools = $('#tools').getBoundingClientRect();
     const dock = $('#dock').getBoundingClientRect();
     const narrow = st.width < 700;
+    const goals = $('#goals');
+    const gr = goals.hidden ? null : goals.getBoundingClientRect();
+    const b = W.bounds;
     return {
       l: narrow || !tools.width ? 0 : tools.right - st.left + 6,
-      t: 52,
+      t: narrow && gr && gr.height ? gr.bottom - st.top + 4 : 52,
       r: 0,
       b: dock.height ? st.bottom - dock.top + 6 : 0,
+      fit: narrow && b ? { x0: b.x0 - 40, y0: b.y0 - 40, x1: b.x1 + 40, y1: b.y1 + 40 } : null,
     };
   }
   function onResize() {
     rend.resize(app.mode === 'menu' && app.demo ? { l: 0, t: 0, r: 0, b: 0 } : insets());
     W.view = rend.view;
+    // na malém displeji částice ještě trochu zvětšíme
+    rend.mag = (app.baseMag || 1) * (rend.zoom < 0.5 && (app.baseMag || 1) > 1 ? 1.3 : 1);
+    const dk = $('#dock').getBoundingClientRect();
+    document.documentElement.style.setProperty('--dockH', Math.round(dk.height || 0) + 'px');
     ebarDirty = true;
   }
   window.addEventListener('resize', onResize);
@@ -1338,6 +1508,7 @@
     const ro = new ResizeObserver(() => onResize());
     ro.observe($('#stage'));
     ro.observe($('#dock'));
+    ro.observe($('#goals'));
   }
 
   // ------------------------------------------------------------ start

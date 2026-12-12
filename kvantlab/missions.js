@@ -88,6 +88,23 @@
     };
   }
 
+  // stabilně vybraný atom, na který navádění ukazuje (nejblíž středu komory)
+  function tgt(w, ms, sp, pred) {
+    let m = ms.tgtM;
+    if (!m || m.dead || m.sp !== sp || (pred && !pred(m))) {
+      let best = null, bd = Infinity;
+      for (const x of w.mat) {
+        if (x.sp !== sp || (pred && !pred(x))) continue;
+        const d = Math.hypot(x.x - 60, x.y);
+        if (d < bd) { bd = d; best = x; }
+      }
+      ms.tgtM = m = best;
+    }
+    return m;
+  }
+  const near = (E, x) => Math.abs(E - x) <= KL.tol(x);
+  const chip = (sub) => `.qchip[data-sub="${sub}"]`;
+
   // ------------------------------------------------------------ mise
   const CH = ['Atom vodíku', 'Spektra prvků', 'Světlo a pevná látka', 'Chemie světla a tepla', 'Vysoké energie a antihmota'];
   KL.CHAPTERS = CH;
@@ -100,6 +117,15 @@
     brief: `<p>Elektron v atomu vodíku nemůže mít jakoukoli energii – jen hodnoty <b>E<sub>n</sub> = −13,6 eV / n²</b>. Mezi nimi „skáče“ a jinde být nemůže.</p>
 <p>Foton svou energii předá <b>celou, nebo vůbec</b>. Aby elektron přeskočil z n = 1 na n = 2, musí foton nést přesně <b>10,20 eV</b> – to je ultrafialové světlo o vlnové délce 121,6 nm.</p>
 <p>Zkus nejdřív obyčejné viditelné světlo: projde atomem, jako by tam nebyl. Pak nalaď správnou energii.</p>`,
+    how: 'Klikni na atom vodíku – vystřelíš na něj foton. Energii fotonu vybíráš tlačítky dole. Panel úkolů vlevo ti poradí krok za krokem.',
+    coach(w, ms, app) {
+      const c = ms.counts;
+      const H = tgt(w, ms, 'H', (m) => m.lv === 0);
+      if (c[0] >= 1) return { text: '<b>Zásah!</b> Elektron vyskočil na 2. hladinu – vpravo v diagramu hladin. Teď jen chvíli čekej: spadne zpět a vyzáří foton.', done: true };
+      if (!w.stats.photons) return { text: 'Klikni na atom vodíku označený žlutou šipkou. Vystřelíš na něj foton <b>červeného světla</b>.', target: H };
+      if (!near(app.photonE, 10.199)) return { text: 'Foton atomem prolétl, jako by tam nebyl: červené světlo nemá správnou energii. Klikni dole na tlačítko <b>121,6 nm · H 1→2</b>.', ui: chip('H 1→2') };
+      return { text: 'Tohle je ultrafialový foton s energií přesně <b>10,2 eV</b> – přesně tolik dělí 1. a 2. hladinu. Teď znovu klikni na atom.', target: H };
+    },
     tools: ['photon', 'hand'], photon: { min: 0.5, max: 30, E: 1.9 }, focus: 'H',
     setup(w) {
       vacuum(w);
@@ -125,6 +151,15 @@
     brief: `<p>Vodíková výbojka svítí růžově. Ta barva vzniká, když elektron padá z vyšších hladin na <b>n = 2</b> – rozdíly energií pak padnou do viditelného světla:</p>
 <ul><li><b>Hα</b> 656 nm (červená): 3 → 2</li><li><b>Hβ</b> 486 nm (modrozelená): 4 → 2</li><li><b>Hγ</b> 434 nm (fialová): 5 → 2</li></ul>
 <p>Atom musíš nejdřív dostat výš ultrafialovým fotonem (z n = 1 na n = 3, 4, 5) a pak čekat, kudy se vrátí. Cest dolů je víc a každá má svou pravděpodobnost.</p>`,
+    how: 'Vyber dole přechod <b>H 1→3</b>, <b>1→4</b> nebo <b>1→5</b> a klikej na atomy. Pak sleduj, jakou barvou elektron cestou dolů posvítí.',
+    coach(w, ms, app) {
+      const c = ms.counts;
+      const need = c[0] < 1 ? ['červená Hα', 3, 12.088] : c[1] < 1 ? ['modrozelená Hβ', 4, 12.749] : c[2] < 1 ? ['fialová Hγ', 5, 13.054] : null;
+      if (!need) return null;
+      const [nm, n, En] = need;
+      if (!near(app.photonE, En)) return { text: `Čára ${nm} vzniká, když elektron spadne z ${n}. hladiny na 2. Nejdřív ho tam dostaň: klikni dole na <b>H 1→${n}</b>.`, ui: chip('H 1→' + n) };
+      return { text: `Klikej na atomy (klidně dávkou 5). Elektron vyskočí na ${n}. hladinu a pak padá dolů. Zastaví-li se cestou na 2. hladině, vznikne ${nm}. Často ale spadne rovnou na 1. – pak to zkus znovu.`, target: tgt(w, ms, 'H', (m) => m.lv === 0) };
+    },
     tools: ['photon', 'hand'], photon: { min: 0.5, max: 30, E: 12.09 }, focus: 'H',
     setup(w) {
       vacuum(w);
@@ -151,6 +186,20 @@
     brief: `<p>Nad hladinami leží <b>ionizační mez 13,6 eV</b>. Foton s vyšší energií elektron z atomu úplně vytrhne – a tady už neplatí „přesně, nebo vůbec“: projde <b>jakákoli</b> energie nad mezí.</p>
 <p>Co přebývá, odnese elektron jako pohybovou energii: <b>E<sub>k</sub> = hf − 13,6 eV</b>. Z atomu zbude holé jádro – proton.</p>
 <p>Zkus jednou trefit energii tak, aby elektron odlétal skoro pomalu.</p>`,
+    how: 'Nastav foton nad 13,6 eV (tlačítko <b>ionizace H</b>) a klikni na atom.',
+    coach(w, ms, app) {
+      const c = ms.counts, E = app.photonE;
+      const H = tgt(w, ms, 'H', (m) => m.lv === 0);
+      if (c[0] < 3) {
+        if (E < 13.598) return { text: 'Foton musí mít aspoň <b>13,6 eV</b> – to je hranice ionizace. Klikni dole na <b>ionizace H</b> nebo posuň značku na pruhu víc doprava.', ui: chip('ionizace H') };
+        return { text: 'Klikni na atom. Foton elektron úplně vytrhne a zbude holý proton (přerušovaný kroužek). Čím víc energie nad 13,6 eV, tím rychleji elektron uletí.', target: H };
+      }
+      if (c[1] < 1) {
+        if (E > 14.098 || E < 13.598) return { text: 'Teď co nejšetrněji: jen kousek nad 13,6 eV. Klikni na <b>ionizace H</b> – elektronu pak nezbude skoro žádná rychlost.', ui: chip('ionizace H') };
+        return { text: 'Klikni na atom a sleduj, jak pomalu elektron odplouvá.', target: H };
+      }
+      return null;
+    },
     tools: ['photon', 'hand'], photon: { min: 1, max: 100, E: 20 }, focus: 'H',
     setup(w) {
       vacuum(w);
@@ -175,6 +224,15 @@
     brief: `<p>V komoře jsou holé protony (ionty H⁺). Vystřel na ně elektrony. Když elektron proletí dost <b>pomalu</b>, proton ho zachytí – vznikne atom vodíku a vyzáří se foton s energií <b>E<sub>k</sub> + vazebná energie</b>.</p>
 <p>Elektron se často zachytí na vyšší hladině a pak sestupuje po schodech – po cestě může vyzářit i viditelné světlo.</p>
 <p>Rychlý elektron se jen ohne a letí dál. Protony elektrony trochu přitahují – kladný a záporný náboj.</p>`,
+    how: 'Posuň energii elektronu pod 1 eV (pruh dole doleva) a klikej na protony.',
+    coach(w, ms, app) {
+      const c = ms.counts, E = app.electronKE;
+      const P = tgt(w, ms, 'H+');
+      if (!P) return { text: 'Protony došly. Vystřel na atom vodíku elektron nad 13,6 eV – vyrazí z něj elektron a vznikne nový proton.' };
+      if (E > 2) return { text: 'Rychlý elektron proton jen mine. Zpomal ho: klikni dole na <b>pomalý elektron</b> (nebo posuň značku na pruhu doleva, pod 1 eV).', ui: chip('pomalý elektron') };
+      if (c[0] < 3) return { text: 'Klikni na proton označený šipkou. Pomalý elektron se k němu přitáhne, proton ho zachytí a vznikne atom vodíku – přitom se vyzáří foton.', target: P };
+      return { text: 'Elektron se často zachytí vysoko a pak sestupuje po hladinách. Zachytávej další, dokud cestou nevznikne <b>viditelné světlo</b> (spektrometr vpravo).', target: P };
+    },
     tools: ['electron', 'hand'], electron: { min: 0.05, max: 40, KE: 8 }, focus: 'H',
     setup(w) {
       vacuum(w);
@@ -202,6 +260,7 @@
     brief: `<p>Oranžové pouliční lampy svítí sodíkem. Jeho nejvýraznější čára má <b>589 nm</b> (2,10 eV) – přechod 3p → 3s.</p>
 <p>Posviť do sodíkových par žlutým světlem 589 nm: atomy ho pohltí a hned vyzáří zpět – ale do <b>všech stran</b>. Pára pak svítí, i když jsi mířil(a) jen jedním směrem.</p>
 <p>Pak zkus UV foton 330,3 nm (3,75 eV) na hladinu 4p. Odtud vede i cesta přes 4s → 3p, při které vznikne neviditelné <b>infračervené</b> záření.</p>`,
+    how: 'Vyber dole čáru <b>589,3 nm</b> a klikej na atomy sodíku. Pro infračervenou kaskádu pak zvol <b>330,3 nm</b>.',
     tools: ['photon', 'hand'], photon: { min: 0.3, max: 8, E: 2.0 }, focus: 'Na',
     setup(w) {
       vacuum(w);
@@ -228,6 +287,7 @@
     brief: `<p>V roce 1914 Franck a Hertz posílali elektrony rtuťovými parami. Dokud měly elektrony málo energie, odrážely se od atomů <b>pružně</b> – bez ztráty.</p>
 <p>Jakmile překročily <b>4,9 eV</b>, najednou o přesně tolik přišly – a rtuť začala vyzařovat UV světlo <b>253,7 nm</b>. Byl to první přímý důkaz kvantových hladin.</p>
 <p>Pozor na zradu: hladina 6³P₀ (4,67 eV) je metastabilní – atom vybudíš, ale svítit nebude.</p>`,
+    how: 'Nejdřív klikej na atomy rtuti s elektrony o 2 eV – jen se odrazí. Pak posuň energii na 5–6 eV a sleduj, kdy začnou ztrácet přesně 4,9 eV.',
     tools: ['electron', 'hand'], electron: { min: 0.3, max: 15, KE: 2 }, focus: 'Hg',
     setup(w) {
       vacuum(w);
@@ -252,6 +312,7 @@
     brief: `<p>Zářivky a staré pouliční lampy svítí rtutí. Kromě UV vydává rtuť tři výrazné viditelné čáry – všechny vznikají při pádu z hladiny <b>7³S₁ (7,73 eV)</b>:</p>
 <ul><li><b>546,1 nm</b> zelená → na 6³P₂</li><li><b>435,8 nm</b> modrá → na 6³P₁</li><li><b>404,7 nm</b> fialová → na 6³P₀</li></ul>
 <p>Fotonem z ručního zdroje se na 7³S₁ nedostaneš (přechod ze základního stavu je zakázaný), ale <b>srážkou s elektronem</b> ano.</p>`,
+    how: 'Nastav elektronům energii kolem <b>8 eV</b>, zvol dávku 5 a klikej na atomy rtuti.',
     tools: ['electron', 'hand'], electron: { min: 0.3, max: 15, KE: 8 }, focus: 'Hg',
     setup(w) {
       vacuum(w);
@@ -277,6 +338,7 @@
     brief: `<p>Chemici poznávají kovy podle barvy plamene: <b>lithium</b> barví plamen karmínově (670,8 nm), <b>sodík</b> žlutě (589 nm), <b>draslík</b> fialově (767,7 nm a 404,5 nm).</p>
 <p>Atomy tu nevybuzuje světlo ani elektron, ale <b>teplo</b>: při vysoké teplotě se srážejí tak prudce, že si navzájem předají energii na excitaci.</p>
 <p>Zvyšuj teplotu posuvníkem a sleduj spektrum.</p>`,
+    how: 'Posuň teploměr 🌡 dole doprava zhruba na <b>2000 K</b> a sleduj spektrometr vpravo.',
     tools: ['hand'], env: { T: [300, 3000] }, focus: 'Na',
     setup(w) {
       w.T = 300;
@@ -305,6 +367,7 @@
     brief: `<p>V komoře je neznámý plyn. Jeho atomy vypadají všechny stejně a hladiny máš skryté. Jediné, co můžeš, je bombardovat ho elektrony a dívat se do <b>spektrometru</b>.</p>
 <p>Každý prvek má své čáry jako otisk prstu. Porovnej změřené čáry s ukázkovými spektry a vyber správný prvek.</p>
 <p>Takhle astronomové zjišťují složení hvězd vzdálených tisíce světelných let.</p>`,
+    how: 'Klikej na neznámý plyn elektrony (25 eV, dávka 5). Až se ve spektrometru objeví barevné čáry, porovnej je se vzory v panelu úkolů a vyber prvek.',
     tools: ['electron', 'hand'], electron: { min: 0.3, max: 35, KE: 25 }, masked: true,
     setup(w, ms) {
       vacuum(w);
@@ -333,6 +396,7 @@
     brief: `<p>Elektrony slunečního větru vnikají do horní atmosféry a narážejí do atomů kyslíku a molekul dusíku:</p>
 <ul><li><b>zelená 557,7 nm</b> – kyslík z hladiny ¹S (žije v přírodě ~0,7 s)</li><li><b>červená 630,0 nm</b> – kyslík z hladiny ¹D (žije ~2 minuty!)</li><li><b>modrá 427,8 nm</b> – ionizovaný dusík N₂⁺</li></ul>
 <p>Kyslíkové čáry jsou „zakázané“: atom na vyzáření čeká tak dlouho, že ho v hustém vzduchu dřív <b>zhasne srážka</b>. Proto svítí jen vysoko, kde je vzduch řídký. Gravitace tu drží těžší N₂ níž.</p>`,
+    how: 'Zvol dávku <b>∞</b> a podrž tlačítko myši na atomu – proud elektronů slunečního větru rozsvítí atmosféru.',
     tools: ['electron', 'hand'], electron: { min: 1, max: 100, KE: 30 }, focus: 'O', bg: 'aurora',
     setup(w) {
       w.T = 600;
@@ -370,6 +434,7 @@
     short: 'Vyraz elektrony z kovu – a zjisti, že rozhoduje barva, ne jas.',
     brief: `<p>Světlo dopadající na kov z něj může vyrážet elektrony. Ale jen když má foton energii aspoň rovnou <b>výstupní práci W</b> kovu. Pod ní se nestane nic, i kdyby fotonů byly miliony.</p>
 <p>Elektron pak odlétá s energií nejvýš <b>E<sub>k</sub> = hf − W</b>. Zinek má W = 4,33 eV (potřebuje UV), cesium jen 2,14 eV (stačí viditelné světlo).</p>`,
+    how: 'Klikni na zinkovou destičku nejdřív viditelným světlem, pak UV (tlačítko <b>práh Zn</b> nebo víc). Nakonec posviť viditelným světlem na cesium.',
     tools: ['photon'], photon: { min: 0.5, max: 10, E: 1.9 },
     setup(w) {
       vacuum(w);
@@ -397,6 +462,7 @@
 <li><b>Inverze</b> – hladina 3s₂ žije dlouho, spodní 2p₄ se rychle vyprazdňuje. Nahoře je víc atomů než dole.</li>
 <li><b>Stimulovaná emise</b> – foton 632,8 nm proletí kolem vybuzeného neonu a vznikne jeho dvojče. Zrcadla je posílají tam a zpět, foton se násobí.</li></ol>
 <p>Zapni výboj a pak pošli podél trubice „semínko“ – foton 632,8 nm (vodorovně!).</p>`,
+    how: 'Klikni v úkolech na <b>⚡ Zapnout výboj</b> a chvíli počkej, až se neon nabudí. Pak klikni na atom v trubici – foton 632,8 nm poletí podél ní.',
     tools: ['photon', 'electron', 'hand'], photon: { min: 0.5, max: 5, E: 1.96 }, electron: { min: 5, max: 60, KE: 30 }, focus: 'Ne',
     setup(w, ms) {
       w.T = 300;
@@ -453,6 +519,7 @@
 <p>Chlor je ale žlutozelený, protože pohlcuje <b>fialové a blízké UV světlo</b>. Takový foton molekulu rozštěpí na dva <b>radikály Cl·</b> a ty spustí řetěz:</p>
 <p><b>Cl + H₂ → HCl + H</b>, &nbsp; <b>H + Cl₂ → HCl + Cl</b>, &nbsp; a znovu…</p>
 <p>Zkus vyrobit co nejvíc HCl co nejmenším počtem fotonů.</p>`,
+    how: 'Vyber dole tlačítko <b>rozbije Cl₂</b> a klikni na jednu molekulu chloru. Pak už jen sleduj řetězovou reakci.',
     tools: ['photon', 'hand'], photon: { min: 0.5, max: 8, E: 2.0 }, focus: 'Cl2',
     setup(w) {
       w.T = 300;
@@ -479,6 +546,7 @@
     brief: `<p>Sodík má jediný vnější elektron a drží ho slabě (5,1 eV). Chlor po elektronu „touží“. Když se atom Na přiblíží k molekule Cl₂ na <b>několik průměrů</b>, elektron k ní přeskočí jako vymrštěná harpuna.</p>
 <p>Vzniklé ionty Na⁺ a Cl₂⁻ se silně přitáhnou a vznikne <b>NaCl + Cl</b>. Uvolněný atom Cl pak s dalším sodíkem vytvoří další NaCl.</p>
 <p>Přidávej atomy sodíku do komory s chlorem.</p>`,
+    how: 'Nástrojem <b>⚛ Atom</b> klikej do komory a přidávej atomy sodíku mezi molekuly chloru.',
     tools: ['atom', 'hand'], atoms: { list: ['Na'], limit: 16 }, focus: 'NaCl',
     setup(w) {
       w.T = 450;
@@ -503,6 +571,7 @@
     brief: `<p>Směs 2 H₂ + O₂ může při pokojové teplotě stát roky. Hoření je řetězová reakce radikálů H, O a OH – a ty nejdřív musí vzniknout.</p>
 <ul><li><b>O + H₂ → OH + H</b></li><li><b>OH + H₂ → H₂O + H</b></li><li><b>H + O₂ → OH + O</b> – <i>větvení</i>: z jednoho radikálu jsou dva! Má ale vysokou aktivační energii, takže funguje až za tepla.</li></ul>
 <p>Můžeš rozštěpit O₂ UV fotonem (pod 242 nm) nebo směs zahřát. Zkus obojí – a najdi cestu, jak to zvládnout skoro bez fotonů.</p>`,
+    how: 'Posuň teploměr 🌡 doprava, asi na 1000 K – nebo směs zapal UV fotonem do molekuly O₂.',
     tools: ['photon', 'hand'], photon: { min: 0.5, max: 10, E: 6.5 }, env: { T: [300, 1500] }, focus: 'O2',
     setup(w) {
       w.T = 300;
@@ -528,6 +597,7 @@
     brief: `<p>Slunce posílá kromě viditelného světla i ultrafialové. Nejtvrdší <b>UV-C</b> rozštěpí molekulu O₂ na atomy, ty se přidají k dalším O₂ a vznikne <b>ozon O₃</b>.</p>
 <p>Ozon zase pohlcuje <b>UV-B</b> (280–315 nm), které by jinak poškozovalo DNA. Rozpadne se na O₂ + O – a ty se brzy spojí zpět. Ozon se tak nespotřebuje.</p>
 <p>Za <b>35 s</b> přijde dávka 30 fotonů UV-B. Do té doby pomoz Slunci postavit co nejhustší štít – vystřel vlastní UV-C pod 175 nm. Na zem smí dopadnout nejvýš <b>10</b> fotonů UV-B.</p>`,
+    how: 'Do 35 s nastřílej co nejvíc UV-C: tlačítko <b>rozbije O₂</b>, dávka <b>∞</b> a podrž myš na molekule. Vzniklé atomy O se spojí s O₂ na ozon.',
     tools: ['photon', 'hand'], photon: { min: 0.5, max: 10, E: 7.3 }, focus: 'O3', bg: 'sky',
     setup(w, ms) {
       w.T = 240;
@@ -582,6 +652,7 @@
     brief: `<p>Freony jsou stabilní, ve stratosféře je ale UV rozbije a uvolní se <b>atom chloru</b>. Ten rozjede katalytický cyklus:</p>
 <p><b>Cl + O₃ → ClO + O₂</b><br><b>ClO + O → Cl + O₂</b></p>
 <p>Chlor z cyklu vyjde nezměněný a může pokračovat. Přidej do stratosféry jediný atom Cl a sleduj, kolik ozonu zničí.</p>`,
+    how: 'Nástrojem <b>⚛ Atom</b> klikni jednou do stratosféry – přidáš jediný atom chloru. Pak sleduj.',
     tools: ['atom', 'hand'], atoms: { list: ['Cl'], limit: 1 }, focus: 'O3', bg: 'sky',
     setup(w, ms) {
       w.T = 240;
@@ -609,6 +680,7 @@
     brief: `<p>Fotony nesou i <b>hybnost</b>. Když rentgenový nebo gama foton narazí do elektronu, odrazí se jako kulečníková koule – a část energie předá elektronu. Rozptýlený foton má delší vlnovou délku:</p>
 <p style="text-align:center"><b>Δλ = λ<sub>C</sub> (1 − cos θ)</b>, &nbsp; λ<sub>C</sub> = 2,43 pm</p>
 <p>U měkkého rentgenu je ztráta malá, u tvrdého gama záření může foton přijít o většinu energie. Terčem je kus grafitu (uhlík).</p>`,
+    how: 'Klikej gama fotony na grafitový terč. Pak zkus měkký rentgen pod 30 keV a porovnej, o kolik energie foton přijde.',
     tools: ['photon'], photon: { min: 1000, max: 3e6, E: 100000 },
     setup(w) {
       vacuum(w);
@@ -634,6 +706,7 @@
     brief: `<p>Pozitron je antičástice elektronu: stejná hmotnost, opačný náboj. Když se setkají, <b>anihilují</b> – celá jejich hmotnost se změní ve dva fotony gama po <b>511 keV</b> (E = mc²), které letí přesně opačnými směry.</p>
 <p>Skener PET je prstenec detektorů kolem pacienta. Když dva protilehlé detektory zachytí foton ve stejný okamžik (<b>koincidence</b>), místo anihilace leží na spojnici mezi nimi.</p>
 <p>Vystřel pozitrony do vzorku vody uprostřed.</p>`,
+    how: 'Klikni na vodu uprostřed – vystřelíš do ní pozitron. Sleduj dva fotony letící opačnými směry k prstenci detektorů.',
     tools: ['positron'], positron: { min: 1, max: 300, KE: 20 },
     setup(w, ms) {
       vacuum(w);
@@ -663,6 +736,7 @@
     brief: `<p>Když má foton gama energii aspoň <b>2 × 511 keV = 1,022 MeV</b>, může se u těžkého jádra změnit v <b>pár elektron + pozitron</b>. Co mu přebývá nad 1,022 MeV, dostanou obě částice jako pohybovou energii.</p>
 <p>V magnetickém poli se stočí na <b>opačné strany</b> – tak Carl Anderson v roce 1932 v mlžné komoře poprvé uviděl antihmotu.</p>
 <p>Pomalejší částice zatáčejí ostřeji. Pole můžeš měnit posuvníkem B.</p>`,
+    how: 'Klikej na olověný terč fotony nad <b>1,022 MeV</b> (zkus 3 MeV). Pro fluorescenci olova zkus foton kolem 100–150 keV.',
     tools: ['photon'], photon: { min: 20000, max: 1e7, E: 500000 }, env: { B: [-1, 1] }, focus: 'Pb',
     setup(w) {
       vacuum(w);

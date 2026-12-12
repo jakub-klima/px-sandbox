@@ -117,7 +117,7 @@
     brief: `<p>Elektron v atomu vodíku nemůže mít jakoukoli energii – jen hodnoty <b>E<sub>n</sub> = −13,6 eV / n²</b>. Mezi nimi „skáče“ a jinde být nemůže.</p>
 <p>Foton svou energii předá <b>celou, nebo vůbec</b>. Aby elektron přeskočil z n = 1 na n = 2, musí foton nést přesně <b>10,20 eV</b> – to je ultrafialové světlo o vlnové délce 121,6 nm.</p>
 <p>Zkus nejdřív obyčejné viditelné světlo: projde atomem, jako by tam nebyl. Pak nalaď správnou energii.</p>`,
-    how: 'Klikni na atom vodíku – vystřelíš na něj foton. Energii fotonu vybíráš tlačítky dole. Panel úkolů vlevo ti poradí krok za krokem.',
+    how: 'Klikni na atom vodíku – vystřelíš na něj foton. Energii fotonu vybíráš tlačítky dole. Žlutý rámeček v panelu úkolů ti poradí krok za krokem.',
     coach(w, ms, app) {
       const c = ms.counts;
       const H = tgt(w, ms, 'H', (m) => m.lv === 0);

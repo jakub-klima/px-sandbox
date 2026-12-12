@@ -10,7 +10,7 @@
 
   // ------------------------------------------------------------ uložený postup
   const SAVE_KEY = 'kvantlab-v1';
-  const save = { stars: {}, disc: {}, sound: true, labels: true };
+  const save = { stars: {}, disc: {}, sound: true, labels: true, voice: true, side: true };
   try { Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch (e) { /* nic */ }
   const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* nic */ } };
 
@@ -39,6 +39,116 @@
     photon(E) { this.blip(Math.min(2400, Math.max(150, 260 * Math.pow(E / 2, 0.55))), 0.16, 'sine', 0.04); },
     chime() { this.blip(880, 0.25, 'triangle', 0.06); setTimeout(() => this.blip(1320, 0.35, 'triangle', 0.05), 110); },
   };
+
+  // ------------------------------------------------------------ namlouvání (syntéza řeči prohlížeče)
+  const Voice = {
+    ok: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
+    voice: null,
+    speaking: false,
+    pick() {
+      if (!this.ok) return null;
+      const vs = speechSynthesis.getVoices().filter((v) => /^cs/i.test(v.lang));
+      // přirozené (online) hlasy znějí nejlépe
+      vs.sort((a, b) => (/natural|online|neural/i.test(b.name) ? 1 : 0) - (/natural|online|neural/i.test(a.name) ? 1 : 0));
+      this.voice = vs[0] || null;
+      return this.voice;
+    },
+    has() { return !!(this.voice || this.pick()); },
+    // úprava textu, aby ho hlas přečetl srozumitelně
+    prep(html) {
+      const d = document.createElement('div');
+      const subL = { k: ' ká', n: ' en', C: ' cé' };
+      d.innerHTML = html.replace(/<sub>([knC])<\/sub>/g, (x, c) => subL[c]).replace(/<li>/g, '<li>. ').replace(/<\/(p|li|div|ul|h2)>/g, '. ');
+      let t = d.textContent;
+      const sub = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', 'ₖ': ' ká' };
+      const sup = { '⁰': '0', '¹': '1', '²': '2', '³': '3' };
+      t = t
+        .replace(/E\s?=\s?mc²/g, 'E rovná se m c na druhou')
+        .replace(/n²/g, 'n na druhou')
+        .replace(/e⁻/g, 'elektron').replace(/e⁺/g, 'pozitron')
+        .replace(/([A-Za-z])⁺/g, '$1 plus').replace(/([A-Za-z])⁻/g, '$1 minus')
+        .replace(/(\d+(?:,\d+)?)\s*(MeV|keV|eV|nm|pm|µm|km|K|s|%)(?![\wáéíóúůýčďěňřšťž])/g, (x, n, u) => n + ' ' + unitWord(n, u))
+        .replace(/\bE\s?=\s?/g, 'E rovná se ').replace(/\s=\s/g, ' rovná se ').replace(/\s\/\s/g, ' lomeno ')
+        .replace(/∞/g, 'nekonečno').replace(/\s\+\s/g, ' plus ').replace(/(\d)\s?–\s?(\d)/g, '$1 až $2')
+        .replace(/\bhf\b/g, 'há ef')
+        .replace(/Δλ/g, 'delta lambda').replace(/λ/g, 'lambda').replace(/θ/g, 'théta')
+        .replace(/[₀₁₂₃₄ₖ]/g, (c) => sub[c]).replace(/[⁰¹²³]/g, (c) => sup[c])
+        .replace(/→|↔/g, ' na ').replace(/≤/g, ' nejvýš ').replace(/≥/g, ' aspoň ').replace(/×/g, ' krát ')
+        .replace(/−/g, 'minus ').replace(/[„“"🎯📘👉☀️⚡⚛🌡∞]/g, '')
+        .replace(/:\s*\./g, '.').replace(/\s+([.,])/g, '$1').replace(/(\.\s*){2,}/g, '. ').replace(/\s+/g, ' ');
+      return t.trim();
+    },
+    say(html) {
+      if (!this.ok) return false;
+      this.stop();
+      const v = this.voice || this.pick();
+      const text = this.prep(html);
+      // po větách – dlouhé promluvy některé prohlížeče utnou
+      const parts = text.match(/[^.!?]+[.!?]*/g) || [text];
+      let left = parts.length;
+      this.speaking = true;
+      syncVoiceBtn();
+      for (const part of parts) {
+        if (!part.trim()) { left--; continue; }
+        const u = new SpeechSynthesisUtterance(part.trim());
+        u.lang = 'cs-CZ';
+        try { if (v) u.voice = v; } catch (e) { /* jen jazyk */ }
+        u.rate = 1.02;
+        u.onend = u.onerror = () => { if (--left <= 0) { this.speaking = false; syncVoiceBtn(); } };
+        speechSynthesis.speak(u);
+      }
+      return true;
+    },
+    stop() {
+      if (!this.ok) return;
+      speechSynthesis.cancel();
+      this.speaking = false;
+      syncVoiceBtn();
+    },
+  };
+  // české tvary jednotek: 1 nanometr, 2 nanometry, 5 nanometrů, 1,5 nanometru
+  const UNITS = {
+    MeV: ['megaelektronvolt', 'megaelektronvolty', 'megaelektronvoltů', 'megaelektronvoltu'],
+    keV: ['kiloelektronvolt', 'kiloelektronvolty', 'kiloelektronvoltů', 'kiloelektronvoltu'],
+    eV: ['elektronvolt', 'elektronvolty', 'elektronvoltů', 'elektronvoltu'],
+    nm: ['nanometr', 'nanometry', 'nanometrů', 'nanometru'],
+    pm: ['pikometr', 'pikometry', 'pikometrů', 'pikometru'],
+    'µm': ['mikrometr', 'mikrometry', 'mikrometrů', 'mikrometru'],
+    km: ['kilometr', 'kilometry', 'kilometrů', 'kilometru'],
+    K: ['kelvin', 'kelviny', 'kelvinů', 'kelvinu'],
+    s: ['sekunda', 'sekundy', 'sekund', 'sekundy'],
+    '%': ['procento', 'procenta', 'procent', 'procenta'],
+  };
+  function unitWord(n, u) {
+    const f = UNITS[u];
+    if (n.includes(',')) return f[3];
+    const v = parseInt(n, 10);
+    return v === 1 ? f[0] : v >= 2 && v <= 4 ? f[1] : f[2];
+  }
+  if (Voice.ok) {
+    Voice.pick();
+    // hlasy se načítají až chvíli po startu – úvod, který už je otevřený, přečteme dodatečně
+    speechSynthesis.onvoiceschanged = () => {
+      if (!Voice.pick()) return;
+      const note = document.getElementById('voiceNote');
+      if (note) note.remove();
+      if (app.pendingBrief && !$('#modal').hidden && save.voice && !Voice.speaking) narrateBrief(app.pendingBrief);
+      app.pendingBrief = null;
+    };
+  }
+  function syncVoiceBtn() {
+    const b = document.getElementById('bVoice');
+    if (b) {
+      b.textContent = save.voice ? '🗣' : '🤐';
+      b.classList.toggle('on', Voice.speaking);
+      b.title = save.voice ? 'Namlouvání úvodů misí: zapnuto (klikni pro vypnutí)' : 'Namlouvání úvodů misí: vypnuto';
+    }
+    const rb = document.querySelector('#modalCard [data-a="read"]');
+    if (rb) rb.textContent = Voice.speaking ? '⏹ Zastavit čtení' : '🔊 Přečíst nahlas';
+  }
+  function narrateBrief(m) {
+    return Voice.say(`${m.title}. ${m.short}. ${m.brief} ${m.how ? 'Jak na to: ' + m.how : ''}`);
+  }
 
   // ------------------------------------------------------------ stav
   const W = new KL.World();
@@ -1036,7 +1146,7 @@
   // výstřel na terč: částice přiletí zleva a míří tam, kde terč bude
   function shootAt(t, tool, E) {
     const p = tgtPos(t);
-    const D = 190;
+    const D = Math.max(40, Math.min(190, p.x - W.view.x0 - 20));
     const sp = tool === 'photon' ? 600 : Math.max(30, KL.eSpeed(E));
     const T = D / sp;
     const vx = t.m && !t.m.fixed ? t.m.vx || 0 : 0, vy = t.m && !t.m.fixed ? t.m.vy || 0 : 0;
@@ -1193,9 +1303,31 @@
   };
   $('#bLabels').onclick = () => { save.labels = !save.labels; persist(); syncTop(); };
   $('#bSound').onclick = () => { save.sound = !save.sound; persist(); Sound.ensure(); syncTop(); };
+  $('#bVoice').onclick = () => {
+    if (Voice.speaking) { Voice.stop(); return; }
+    save.voice = !save.voice;
+    persist();
+    if (!save.voice) Voice.stop();
+    else if (!Voice.has()) toast(Voice.ok ? 'Prohlížeč nemá český hlas. Zkus Microsoft Edge, nebo doinstaluj češtinu do hlasů systému.' : 'Tento prohlížeč neumí syntézu řeči.', 'warn', 6000);
+    else toast('🗣 Úvody misí se budou číst nahlas.', 'good', 2500);
+    syncVoiceBtn();
+  };
+  if (!Voice.ok) $('#bVoice').hidden = true;
+  syncVoiceBtn();
   $('#bHelp').onclick = () => showHelp();
   $('#bMenu').onclick = () => showMenu();
-  $('#bSide').onclick = () => $('#side').classList.toggle('open');
+  $('#bSide').onclick = () => {
+    if (window.innerWidth <= 820) { $('#side').classList.toggle('open'); return; }
+    save.side = !save.side;
+    persist();
+    syncSide();
+  };
+  function syncSide() {
+    $('#app').classList.toggle('noside', !save.side);
+    $('#bSide').classList.toggle('on', save.side);
+    placeGoals();
+    requestAnimationFrame(onResize);
+  }
   $('#bSpecClear').onclick = () => { app.bins.clear(); app.specN = 0; };
   $('#bLogClear').onclick = clearLog;
   document.querySelectorAll('#side header h3').forEach((h) => (h.onclick = () => { h.closest('section').classList.toggle('closed'); }));
@@ -1215,6 +1347,29 @@
     focusKeys = '';
     updateInfo(true);
   }
+  // obdélník, který má být vidět: komora, destičky, zrcadla, detektory, zdroje a počáteční částice
+  function contentRect(cfg) {
+    if (cfg.view) return cfg.view;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (ax, ay, bx = ax, by = ay) => { x0 = Math.min(x0, ax, bx); y0 = Math.min(y0, ay, by); x1 = Math.max(x1, ax, bx); y1 = Math.max(y1, ay, by); };
+    const b = W.bounds;
+    if (b) add(b.x0, b.y0, b.x1, b.y1);
+    for (const p of W.plates) add(p.x, p.y, p.x + p.w, p.y + p.h);
+    for (const m of W.mirrors) add(m.x1, m.y1, m.x2, m.y2);
+    for (const d of W.detectors) {
+      if (d.shape === 'arc') add(d.cx - d.r2, d.cy - d.r2, d.cx + d.r2, d.cy + d.r2);
+      else add(d.x, d.y, d.x + d.w, d.y + d.h + (d.labelBelow ? 24 : 0));
+    }
+    for (const e of W.emitters) if (e.x0 !== undefined && e.y !== undefined) add(e.x0, e.y - 70, e.x1, e.y);
+    for (const m of W.mat) add(m.x - 30, m.y - 30, m.x + 30, m.y + 30);
+    if (!isFinite(x0)) return null;
+    const pad = 64;
+    x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+    // příliš malý výřez nepřibližujeme donekonečna
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const w = Math.max(640, x1 - x0), h = Math.max(400, y1 - y0);
+    return { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
+  }
   function autoMag(cfg) {
     if (cfg.mag) return cfg.mag;
     const n = W.mat.length;
@@ -1223,6 +1378,7 @@
   }
   function applyConfig(cfg) {
     app.baseMag = autoMag(cfg);
+    app.fit = contentRect(cfg);
     app.allowed = cfg.tools;
     if (!app.allowed.includes(app.tool)) app.tool = app.allowed[0];
     app.ranges = {
@@ -1243,6 +1399,7 @@
     onResize();
   }
   function startMission(m, quick) {
+    Voice.stop();
     hideMenu();
     app.mode = 'mission';
     app.started = true;
@@ -1295,10 +1452,16 @@
       ${m.how ? `<div class="howbox">🎯 <b>Jak na to:</b> ${m.how}</div>` : ''}
       <div class="glist">${m.goals.map((g) => `<div>${esc(g.text)}</div>`).join('')}</div>
       <details ${m.ch === 0 && !again ? '' : 'open'}><summary>📘 Co se tu děje (fyzika)</summary>${m.brief}</details>
-      <div class="acts">${again ? '' : '<button class="btn" data-a="menu">Zpět do menu</button>'}<button class="btn big pri" data-a="go">${again ? 'Pokračovat' : 'Začít'}</button></div>`, { onClose: () => { app.paused = wasPaused; } });
+      ${Voice.ok && !Voice.has() ? '<p class="lbl" id="voiceNote">🗣 Pro namlouvání chybí v prohlížeči český hlas. Nejlépe funguje Microsoft Edge (hlasy Vlasta a Antonín); ve Windows lze češtinu doinstalovat v Nastavení → Čas a jazyk → Řeč, na Macu hlas Zuzana.</p>' : ''}
+      <div class="acts">${Voice.ok ? '<button class="btn" data-a="read">🔊 Přečíst nahlas</button><span style="flex:1"></span>' : ''}${again ? '' : '<button class="btn" data-a="menu">Zpět do menu</button>'}<button class="btn big pri" data-a="go">${again ? 'Pokračovat' : 'Začít'}</button></div>`, { onClose: () => { app.paused = wasPaused; } });
     $('#modalCard [data-a="go"]').onclick = closeModal;
     const mb = $('#modalCard [data-a="menu"]');
-    if (mb) mb.onclick = () => { closeModal(); showMenu(); };
+    if (mb) mb.onclick = () => { Voice.stop(); closeModal(); showMenu(); };
+    const rb = $('#modalCard [data-a="read"]');
+    if (rb) rb.onclick = () => { if (Voice.speaking) Voice.stop(); else narrateBrief(m); };
+    app.pendingBrief = null;
+    if (!again && save.voice) { if (Voice.has()) narrateBrief(m); else app.pendingBrief = m; }
+    syncVoiceBtn();
   }
   function showSuccess(m, ms) {
     const idx = KL.MISSIONS.indexOf(m);
@@ -1311,6 +1474,7 @@
       <div class="acts"><button class="btn" data-a="stay">Zůstat v laboratoři</button><button class="btn" data-a="menu">Menu</button>${next ? `<button class="btn big pri" data-a="next">Další: ${esc(next.title)} ▶</button>` : ''}</div>`);
     $('#modalCard [data-a="stay"]').onclick = closeModal;
     $('#modalCard [data-a="menu"]').onclick = () => { closeModal(); showMenu(); };
+    if (save.voice && Voice.has()) Voice.say('Mise splněna. ' + m.done);
     const nb = $('#modalCard [data-a="next"]');
     if (nb) nb.onclick = () => { closeModal(); startMission(next); };
   }
@@ -1330,6 +1494,8 @@
         <b>⚛ Atom</b><span>Klikáním přidáváš atomy či molekuly, tahem jich nasypeš víc.</span>
         <b>✋ Ruka</b><span>Klikni na částici a uvidíš její stav; táhnutím ji přesuneš.</span>
         <b>Dávka</b><span>1, 5 nebo 20 částic za sebou. Režim ∞ střílí, dokud držíš tlačítko myši.</span>
+        <b>🗣 Namlouvání</b><span>Úvod každé mise se přečte nahlas (potřebuje český hlas v prohlížeči – nejlépe Microsoft Edge). Tlačítkem 🗣 v liště čtení zastavíš nebo vypneš.</span>
+        <b>📊 Panel</b><span>Skryje pravý panel s úkoly, hladinami a spektrem – herní plocha se roztáhne přes celou šířku.</span>
         <b>👉 Žlutý rámeček</b><span>V panelu úkolů vždy stojí, co udělat teď. Žlutě pulzující tlačítko nebo kroužek ukazuje, kam kliknout.</span>
         <b>Přesné ladění</b><span>Tlačítka ±1 % / ±0,1 % a pole pro zápis energie (třeba <kbd>656,3 nm</kbd> či <kbd>10,2 eV</kbd>) se ukážou od druhé kapitoly.</span>
         <b>Klávesy</b><span><kbd>1</kbd>–<kbd>6</kbd> nástroje, <kbd>mezerník</kbd> pauza, <kbd>[</kbd> <kbd>]</kbd> energie ±0,1 %, <kbd>{</kbd> <kbd>}</kbd> ±1 %, <kbd>Esc</kbd> menu.</span>
@@ -1352,6 +1518,7 @@
 
   // ------------------------------------------------------------ hlavní menu
   function showMenu() {
+    Voice.stop();
     if (app.mode !== 'menu') { app.prevMode = app.mode; app.mode = 'menu'; }
     const el = $('#menu');
     el.hidden = false;
@@ -1487,18 +1654,31 @@
     const gr = goals.hidden ? null : goals.getBoundingClientRect();
     const b = W.bounds;
     return {
-      l: narrow || !tools.width ? 0 : tools.right - st.left + 6,
+      l: narrow || !tools.width ? 0 : gr && gr.height && !goals.classList.contains('docked') && st.width > 1000 ? gr.right - st.left + 8 : tools.right - st.left + 6,
       t: narrow && gr && gr.height ? gr.bottom - st.top + 4 : 52,
       r: 0,
       b: dock.height ? st.bottom - dock.top + 6 : 0,
-      fit: narrow && b ? { x0: b.x0 - 40, y0: b.y0 - 40, x1: b.x1 + 40, y1: b.y1 + 40 } : null,
+      fit: narrow && b ? { x0: b.x0 - 40, y0: b.y0 - 40, x1: b.x1 + 40, y1: b.y1 + 40 } : app.fit || null,
     };
+  }
+  // úkoly: na širokém displeji v pravém panelu (nepřekrývají scénu), na úzkém nad scénou
+  function placeGoals() {
+    const g = $('#goals');
+    const docked = window.innerWidth > 820 && save.side;
+    const parent = docked ? $('#side') : $('#stage');
+    if (g.parentElement !== parent) {
+      if (docked) parent.prepend(g);
+      else parent.insertBefore(g, $('#dock'));
+      g.classList.toggle('docked', docked);
+      g.classList.toggle('glass', !docked);
+    }
   }
   function onResize() {
     rend.resize(app.mode === 'menu' && app.demo ? { l: 0, t: 0, r: 0, b: 0 } : insets());
     W.view = rend.view;
     // na malém displeji částice ještě trochu zvětšíme
     rend.mag = (app.baseMag || 1) * (rend.zoom < 0.5 && (app.baseMag || 1) > 1 ? 1.3 : 1);
+    placeGoals();
     const dk = $('#dock').getBoundingClientRect();
     document.documentElement.style.setProperty('--dockH', Math.round(dk.height || 0) + 'px');
     ebarDirty = true;
@@ -1512,6 +1692,7 @@
   }
 
   // ------------------------------------------------------------ start
+  syncSide();
   onResize();
   demoScene();
   showMenu();
@@ -1520,5 +1701,5 @@
   requestAnimationFrame(tick);
 
   // ladicí přístup z konzole
-  window.KLapp = { app, W, rend, startMission, startSandbox, loadScene, goalCheck, closeModal, save };
+  window.KLapp = { app, W, rend, startMission, startSandbox, loadScene, goalCheck, closeModal, save, Voice };
 })();

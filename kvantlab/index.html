@@ -59,7 +59,6 @@
   #title small { color: var(--muted); font-weight: 400; font-size: 12px; }
   #topbar .sp { flex: 1; }
   #timeBox { font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 5px 9px; background: var(--glass); border: 1px solid var(--line); border-radius: 8px; }
-  #bSide { display: none; }
 
   /* ---------- nástroje ---------- */
   #tools { position: absolute; left: 10px; top: 58px; display: flex; flex-direction: column; gap: 4px; padding: 6px; z-index: 4; }
@@ -73,6 +72,11 @@
   /* ---------- úkoly ---------- */
   #goals { position: absolute; left: 82px; top: 58px; width: 330px; max-width: calc(100% - 100px); padding: 10px 12px; z-index: 4; max-height: calc(100% - 250px); overflow: auto; }
   #goals.min .gbody { display: none; }
+  #goals.docked { position: static; width: auto; max-width: none; max-height: 44vh; padding: 10px 12px; border-bottom: 1px solid var(--line); flex: 0 0 auto; border-radius: 0; background: #0a1020; }
+  @media (min-width: 821px) {
+    #app.noside { grid-template-columns: minmax(0, 1fr) 0; }
+    #app.noside #side { display: none; }
+  }
   #goals h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 6px; }
   #goals h4 .sp { flex: 1; }
   .goal { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; font-size: 13px; }
@@ -179,9 +183,9 @@
   #side h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 650; flex: 1; }
   #side select { font-size: 12px; padding: 2px 4px; max-width: 160px; }
   #secLevels { flex: 0 0 auto; }
-  #cvLevels { width: 100%; height: 300px; display: block; }
+  #cvLevels { width: 100%; height: clamp(170px, 30vh, 280px); display: block; }
   #secSpec { flex: 0 0 auto; }
-  #cvSpec { width: 100%; height: 150px; display: block; }
+  #cvSpec { width: 100%; height: clamp(100px, 15vh, 140px); display: block; }
   #secLog { flex: 1; }
   #log { overflow: auto; padding: 2px 10px 10px; font-size: 12.5px; flex: 1; min-height: 0; }
   .ev { display: flex; gap: 7px; padding: 4px 0; border-bottom: 1px dashed rgba(140,180,255,0.08); animation: evin .3s; }
@@ -272,8 +276,9 @@
       <button class="btn" id="bRestart" title="Začít znovu">↺</button>
       <button class="btn" id="bLabels" title="Popisky částic">Aa</button>
       <button class="btn" id="bSound" title="Zvuk">🔊</button>
+      <button class="btn" id="bVoice" title="Namlouvání úvodů misí">🗣</button>
       <button class="btn" id="bHelp" title="Ovládání">?</button>
-      <button class="btn" id="bSide" title="Hladiny a spektrum">📊</button>
+      <button class="btn" id="bSide" title="Panel úkolů, hladin a spektra (skrytím zvětšíš herní plochu)">📊</button>
     </div>
     <div id="tools" class="glass"></div>
     <div id="goals" class="glass"></div>
